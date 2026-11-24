@@ -87,7 +87,7 @@ fn walk(dir: &Path, depth: u32, apps: bool, out: &mut Vec<Entry>) {
 }
 
 /// `awake` is the keep-awake state, so its row can offer to turn it off.
-pub fn search(index: &Index, query: &str, awake: bool, pending: &[crate::reminders::Reminder]) -> Vec<Hit> {
+pub fn search(index: &Index, query: &str, awake: bool, pending: &[crate::reminders::Reminder], clips: &[String]) -> Vec<Hit> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return Vec::new();
@@ -98,6 +98,20 @@ pub fn search(index: &Index, query: &str, awake: bool, pending: &[crate::reminde
     }
     if let Some((title, detail)) = crate::actions::convert(query).or_else(|| crate::worldtime::answer(query)).or_else(|| crate::currency::answer(query)) {
         hits.push(Hit { action: None, kind: Kind::Calc, title, detail, path: PathBuf::new() });
+    }
+    // "clip" lists the last texts you copied, "clip invoice" the ones that contain the word
+    let clip_rest = ["clipboard", "clip"].iter().find_map(|k| q.strip_prefix(k).filter(|r| r.is_empty() || r.starts_with(' '))).map(str::trim);
+    if let Some(rest) = clip_rest {
+        for text in clips.iter().filter(|t| rest.is_empty() || t.to_lowercase().contains(rest)).take(5) {
+            let action = Some(crate::actions::Action::CopyText(text.clone()));
+            hits.push(Hit {
+                action,
+                kind: Kind::Action,
+                title: crate::clipboard::one_line(text, 80),
+                detail: "Clipboard history \u{b7} Enter copies it again".to_owned(),
+                path: PathBuf::new(),
+            });
+        }
     }
     for s in crate::actions::suggest(query, awake, pending) {
         hits.push(Hit { action: Some(s.action), kind: Kind::Action, title: s.title, detail: s.detail, path: PathBuf::new() });
@@ -247,6 +261,23 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::{Kind, calc, url_encode, web_hit};
+
+    #[test]
+    fn clip_lists_the_copied_texts_and_filters_them() {
+        use super::{Index, search};
+        let clips = ["Invoice 4821".to_owned(), "buy milk".to_owned(), "invoice paid".to_owned()];
+        let copies = |q: &str| -> Vec<String> {
+            search(&Index::default(), q, false, &[], &clips)
+                .into_iter()
+                .filter(|h| matches!(h.action, Some(crate::actions::Action::CopyText(_))))
+                .map(|h| h.title)
+                .collect()
+        };
+        assert_eq!(copies("clip"), ["Invoice 4821", "buy milk", "invoice paid"]);
+        assert_eq!(copies("clipboard INVOICE"), ["Invoice 4821", "invoice paid"]);
+        assert_eq!(copies("clip zzz"), Vec::<String>::new());
+        assert!(copies("clipping").is_empty(), "only the word clip itself starts it");
+    }
 
     #[test]
     fn web_hits() {

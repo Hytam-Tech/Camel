@@ -32,6 +32,8 @@ pub enum Action {
     Diagnostics,
     /// Copy the text in the picture on the clipboard (a screenshot, say), read by the OCR of Windows.
     Ocr,
+    /// Copy this text again, from a clipboard history row in Spotlight.
+    CopyText(String),
     Timer(Duration),
     Kill(String),
 }

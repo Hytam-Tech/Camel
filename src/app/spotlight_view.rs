@@ -74,7 +74,9 @@ impl Notch {
         let typed = query != self.spot.query;
         if typed || self.spot.rates_version != crate::rates::version() {
             self.spot.rates_version = crate::rates::version();
-            self.spot.hits = spotlight::search(&self.index, &query, self.awake, &self.reminders.list());
+            let clips: Vec<String> =
+                self.history.items().iter().filter_map(|s| if let crate::clipboard::Item::Text(t) = &s.item { Some(t.clone()) } else { None }).collect();
+            self.spot.hits = spotlight::search(&self.index, &query, self.awake, &self.reminders.list(), &clips);
             if typed {
                 self.spot.armed = None;
                 self.spot.sel = 0;
@@ -183,7 +185,7 @@ fn action_style(a: &actions::Action) -> (Color32, fn(&egui::Painter, egui::Pos2,
         Note(_) | OpenNotes => (ORANGE, ui::icon_clipboard),
         Update => (GREEN, ui::icon_app),
         Diagnostics => (GRAY, ui::icon_app),
-        Ocr => (accent_color(), ui::icon_clipboard),
+        Ocr | CopyText(_) => (accent_color(), ui::icon_clipboard),
         Weather | City(_) => (accent_color(), ui::icon_cloud),
         Remind(_) | Snooze => (ORANGE, ui::icon_timer),
         Done(_) => (GREEN, ui::icon_timer),

@@ -536,6 +536,13 @@ impl Notch {
                 }
                 self.show_toast(ToastIcon::Clipboard, "Diagnostics copied", "Paste it into a bug report".to_owned());
             }
+            CopyText(text) => {
+                let short = shorten(&clipboard::one_line(&text, 60), 40);
+                if let Ok(mut c) = arboard::Clipboard::new() {
+                    let _ = c.set_text(text);
+                }
+                self.show_toast(ToastIcon::Clipboard, "Copied", short);
+            }
             Ocr => match arboard::Clipboard::new().and_then(|mut c| c.get_image()) {
                 Ok(img) => self.read_picture(img.width as u32, img.height as u32, img.bytes.into_owned()),
                 Err(_) => self.show_toast(ToastIcon::Clipboard, "No picture on the clipboard", "Press Win+Shift+S to grab a screenshot".to_owned()),
