@@ -35,6 +35,8 @@ pub enum Status {
 pub struct Session {
     pub id: String,
     pub project: String,
+    /// The folder the session works in, when the transcript names one that still exists.
+    pub folder: Option<PathBuf>,
     pub title: String,
     pub status: Status,
     /// Seconds since the transcript last changed.
@@ -167,9 +169,11 @@ fn scan(root: &Path, cache: &mut Cache) -> Vec<Session> {
         let Some((_, tail)) = cache.get(&path) else { continue };
         let Some(status) = status(tail.last, age) else { continue };
         let project = tail.cwd.as_deref().map_or_else(|| "Claude Code".to_owned(), project_name);
+        let folder = tail.cwd.as_deref().map(PathBuf::from).filter(|p| p.is_dir());
         sessions.push(Session {
             id: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
             title: tail.title.clone().unwrap_or_else(|| project.clone()),
+            folder,
             project,
             status,
             age,

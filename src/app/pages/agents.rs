@@ -47,6 +47,13 @@ impl Notch {
             if over(ui, row) {
                 p.rect_filled(row, 8.0, fade(fill(18), a));
             }
+            // a click opens the folder the session works in
+            if let Some(folder) = &s.folder {
+                let resp = hit(ui, &format!("agent{slot}"), row).on_hover_text(format!("Open {}", folder.display()));
+                if resp.clicked() {
+                    crate::spotlight::launch(folder);
+                }
+            }
             let (color, label) = match s.status {
                 Status::Working => (accent_color(), "Working"),
                 Status::Waiting => (ORANGE, "Needs you"),
