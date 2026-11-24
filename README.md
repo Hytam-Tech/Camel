@@ -79,6 +79,7 @@ page has three groups, chosen with the chips at the top:
 |  | Weather | Temperature in the closed notch and the weather card on the Controls page. |
 |  | Clipboard history | Records what you copy. Off means Camel never reads the clipboard. |
 |  | Claude Code sessions | Lists your Claude Code sessions on the Agents page and tells you when one is done or needs you. Reads Claude Code's own transcripts on this PC; see [Privacy and security](#privacy-and-security). |
+|  | Download alerts | Shows a green arrow in the closed notch while a browser download arrives and a notice when it is done. It watches the partial files (`.crdownload`, `.part`) that Chrome, Edge and Firefox keep in your Downloads folder, and reads only their names and sizes. |
 | Alerts | Privacy indicators | Shows dots while a microphone or camera is in use. |
 |  | Volume HUD | Shows a bar when the master volume or mute changes. |
 |  | Caps Lock and language | Shows a notice when Caps Lock or the keyboard language changes. |
@@ -234,6 +235,8 @@ for good at the next restart only after a second **Clean up** click. Uninstaller
 administrator rights.
 
 **Picture text.** The **Text** button on a clipboard picture reads it with the OCR engine of Windows, on this PC. The picture is not sent anywhere.
+
+**Downloads.** Download alerts list the partial files in your Downloads folder to see what is arriving and what finished. Only file names and sizes are read, and nothing is sent anywhere.
 
 **Claude Code sessions.** The Agents page reads the end of the newest `.jsonl` files under `%USERPROFILE%.claudeprojects` (the transcripts Claude Code writes) to see the project folder, the title and the last message type, and adds up the token counts of today's messages. It does not store or send their content, and installs nothing into Claude Code. Turn **Claude Code sessions** off and Camel stops reading them.
 

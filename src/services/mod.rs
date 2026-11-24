@@ -2,6 +2,7 @@
 //! `state()`/`status()` snapshot the UI reads every frame.
 
 pub(crate) mod agents;
+pub(crate) mod downloads;
 pub(crate) mod loopback;
 pub(crate) mod lyrics;
 pub(crate) mod media;

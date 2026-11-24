@@ -535,3 +535,10 @@ pub fn icon_agent(p: &Painter, c: Pos2, col: Color32) {
     path(p, c, &[(-6.5, -4.5), (-1.5, 0.0), (-6.5, 4.5)], 0.8, false, W, col);
     seg(p, c, (1.5, 5.0), (7.5, 5.0), W, col);
 }
+
+/// An arrow down onto a line: a download.
+pub fn icon_download(p: &Painter, c: Pos2, col: Color32) {
+    seg(p, c, (0.0, -6.5), (0.0, 3.5), W, col);
+    path(p, c, &[(-4.5, -0.5), (0.0, 4.0), (4.5, -0.5)], 0.8, false, W, col);
+    seg(p, c, (-6.0, 7.0), (6.0, 7.0), W, col);
+}

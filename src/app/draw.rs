@@ -56,7 +56,15 @@ impl Notch {
                     (self.accent(), 0.5 + 0.5 * (time * 4.0).sin().abs())
                 }
             };
-            p.circle_filled(pos2(c.x + half - 23.0 - 17.0, c.y), 3.0, fade(col, a * glow));
+            // beside the download arrow, when there is one
+            let slot = if self.downloads.active().is_empty() { 17.0 } else { 33.0 };
+            p.circle_filled(pos2(c.x + half - 23.0 - slot, c.y), 3.0, fade(col, a * glow));
+        }
+        // a download that is arriving: an arrow that bobs
+        if self.settings.downloads && !self.downloads.active().is_empty() {
+            p.ctx().request_repaint_after(Duration::from_millis(33));
+            let at = pos2(c.x + half - 23.0 - 17.0, c.y + 1.2 * (time * 5.0).sin());
+            ui::scaled(&p, at, 0.6, || ui::icon_download(&p, at, fade(GREEN, a)));
         }
 
         if !self.dots_active() {
@@ -226,6 +234,7 @@ impl Notch {
             ToastIcon::Battery => (GREEN, ui::icon_battery),
             ToastIcon::BatteryLow => (RED, ui::icon_battery),
             ToastIcon::Agent => (accent_color(), ui::icon_agent),
+            ToastIcon::Download => (GREEN, ui::icon_download),
         };
         ui::tile(&p, icon, fade(bg, a));
         glyph(&p, icon.center(), fade(Color32::WHITE, a));

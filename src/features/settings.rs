@@ -31,6 +31,8 @@ pub struct Settings {
     pub agents: bool,
     /// CPU and memory use in the closed notch, in a strip beside the cover.
     pub readings: bool,
+    /// Tell when a browser download finishes and show that one is arriving, from the partial files in the Downloads folder.
+    pub downloads: bool,
     /// A city to use instead of the Windows location.
     pub city: String,
     /// Apps the user moved to another mixer channel, by lowercase app name.
@@ -67,6 +69,7 @@ impl Default for Settings {
             weather: true,
             agents: true,
             readings: false,
+            downloads: true,
             city: String::new(),
             channel_overrides: Default::default(),
             route_to: String::new(),

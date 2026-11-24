@@ -13,7 +13,8 @@ use crate::platform::{self, HOTKEY_PRESSED, Tray};
 use crate::prelude::*;
 use crate::settings::{self, Settings};
 use crate::{
-    actions, agents, apps, channels, clipboard, focus, media, mixer, monitor, notes, ocr, radios, reminders, router, spotlight, system, update, weather,
+    actions, agents, apps, channels, clipboard, downloads, focus, media, mixer, monitor, notes, ocr, radios, reminders, router, spotlight, system, update,
+    weather,
 };
 use chrono::Local;
 use global_hotkey::GlobalHotKeyManager;
@@ -129,6 +130,7 @@ enum ToastIcon {
     Online,
     Offline,
     Agent,
+    Download,
 }
 
 struct Toast {
@@ -300,6 +302,7 @@ pub(crate) struct Notch {
     weather: weather::Service,
     /// Claude Code sessions, and the state each had last time so a change can be announced once.
     agents: agents::Service,
+    downloads: downloads::Service,
     /// The text of a clipboard picture being read, while Windows works on it.
     ocr: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     agents_seen: std::collections::HashMap<String, agents::Status>,
@@ -329,6 +332,7 @@ impl Notch {
         ui::set_accent(settings.accent);
         let weather = weather::Service::spawn(settings.weather, settings.city.clone());
         let agents = agents::Service::spawn(settings.agents);
+        let downloads = downloads::Service::spawn(settings.downloads);
         let record = apps::load_record();
         let tray = platform::make_tray(settings.minimal);
         let hotkey = platform::register_hotkey(ctx, settings.spotlight);
@@ -421,6 +425,7 @@ impl Notch {
             route_devices: Vec::new(),
             weather,
             agents,
+            downloads,
             ocr: None,
             agents_seen: Default::default(),
             radios: radios::Radios::spawn(),
@@ -646,6 +651,9 @@ impl Notch {
         }
         if s.agents != before.agents {
             self.agents.set_enabled(s.agents);
+        }
+        if s.downloads != before.downloads {
+            self.downloads.set_enabled(s.downloads);
         }
         if s.weather != before.weather {
             self.weather.set_enabled(s.weather);
@@ -895,6 +903,13 @@ impl Notch {
             }
             Ok(_) => self.show_toast(ToastIcon::Clipboard, "No text found", "Nothing readable in that picture".to_owned()),
             Err(e) => self.show_toast(ToastIcon::Clipboard, "Could not read the picture", shorten(&e, 44)),
+        }
+    }
+
+    /// Tells when a browser download is done.
+    fn poll_downloads(&mut self) {
+        if let Some(name) = self.downloads.take_finished().pop() {
+            self.show_toast(ToastIcon::Download, "Download finished", shorten(&name, 40));
         }
     }
 
@@ -1149,6 +1164,7 @@ impl eframe::App for Notch {
         self.poll_reminders();
         self.poll_update(ctx);
         self.poll_agents();
+        self.poll_downloads();
         self.poll_ocr();
     }
 
