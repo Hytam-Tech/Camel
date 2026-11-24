@@ -245,7 +245,7 @@ fn tick() {
 
 | Function | Does |
 |---|---|
-| `http_get(url)` | Fetches a page as text. Only `https`, only the hosts listed in `plugin.json`, 10 seconds and 1 MB at most. |
+| `http_get(url)` | Fetches a page as text. Only `https`, only the hosts listed in `plugin.json`, 10 seconds and 1 MB at most. A redirect is followed only when the address it leads to is on the list as well. |
 | `json(text)` | Turns JSON text into a value: `json(text).data.items[0]`. |
 | `now()` | The local time as a map: `year`, `month`, `day`, `hour`, `minute`, `second`, `weekday` (1 is Monday) and `ts`. |
 | `ics(text, from, to)` | Reads a calendar (.ics) text and returns the events between two unix times as a list of maps with `summary`, `start`, `end` (unix seconds) and `all_day`. Repeating events (daily, weekly on chosen days, monthly, yearly, with `INTERVAL`, `COUNT`, `UNTIL` and `EXDATE`) are expanded. Times with a time zone name are read as this PC's time. |

@@ -84,6 +84,35 @@ pub fn host_allowed(url: &str, hosts: &[String]) -> Result<(), String> {
     if hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) { Ok(()) } else { Err(format!("{host} is not in the hosts of this plugin")) }
 }
 
+/// Where a redirect to `location` leads from `current`: an absolute https address, or a path on the same host.
+fn next_url(current: &str, location: &str) -> Option<String> {
+    if location.starts_with("https://") {
+        return Some(location.to_owned());
+    }
+    let authority = current.strip_prefix("https://")?.split(['/', '?', '#']).next()?;
+    let path = location.strip_prefix('/').filter(|p| !p.starts_with('/'))?;
+    Some(format!("https://{authority}/{path}"))
+}
+
+/// A page as text. Redirects are followed by hand and every address on the way is checked against `hosts`, or a listed host
+/// could send the script to any other address, a device on the local network for one.
+fn fetch(url: &str, hosts: &[String]) -> Result<String, String> {
+    let agent: ureq::Agent =
+        ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).max_redirects(0).max_redirects_will_error(false).build().into();
+    let mut url = url.to_owned();
+    for _ in 0..4 {
+        host_allowed(&url, hosts)?;
+        let mut resp = agent.get(&url).call().map_err(|e| e.to_string())?;
+        if matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            let location = resp.headers().get("location").and_then(|v| v.to_str().ok()).ok_or("A redirect without a place to go")?;
+            url = next_url(&url, location).ok_or("A redirect that is not allowed")?;
+            continue;
+        }
+        return resp.body_mut().with_config().limit(MAX_BODY).read_to_string().map_err(|e| e.to_string());
+    }
+    Err("Too many redirects".into())
+}
+
 fn to_text(d: &Dynamic) -> String {
     d.clone().into_string().unwrap_or_else(|_| d.to_string())
 }
@@ -109,12 +138,8 @@ impl Runner {
         engine.on_debug(|_, _, _| {});
 
         let hosts = manifest.hosts.clone();
-        engine.register_fn("http_get", move |url: &str| -> Result<String, Box<EvalAltResult>> {
-            host_allowed(url, &hosts)?;
-            let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
-            let mut resp = agent.get(url).call().map_err(|e| e.to_string())?;
-            Ok(resp.body_mut().with_config().limit(MAX_BODY).read_to_string().map_err(|e| e.to_string())?)
-        });
+        engine.register_fn("http_get", move |url: &str| -> Result<String, Box<EvalAltResult>> { Ok(fetch(url, &hosts)?) });
+
         engine.register_fn("json", |text: &str| -> Result<Dynamic, Box<EvalAltResult>> {
             let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
             rhai::serde::to_dynamic(value)
@@ -325,6 +350,19 @@ mod tests {
     }
 
     #[test]
+    fn a_redirect_may_only_stay_on_the_host_or_name_a_full_https_address() {
+        assert_eq!(next_url("https://a.com/x?y=1", "/new/page").as_deref(), Some("https://a.com/new/page"));
+        assert_eq!(next_url("https://a.com/x", "https://b.com/z").as_deref(), Some("https://b.com/z"));
+        for bad in ["//evil.com/x", "http://evil.com/", "relative/path", "file:///c:/x", ""] {
+            assert_eq!(next_url("https://a.com/x", bad), None, "{bad}");
+        }
+        // the address a redirect leads to is checked again against the hosts
+        let hosts = vec!["a.com".to_owned()];
+        assert!(host_allowed(&next_url("https://a.com/x", "https://192.168.0.1/admin").unwrap(), &hosts).is_err());
+        assert!(host_allowed(&next_url("https://a.com/x", "/ok").unwrap(), &hosts).is_ok());
+    }
+
+    #[test]
     fn a_manifest_has_defaults_and_a_floor_for_the_interval() {
         let m: Manifest = serde_json::from_str(r#"{"name":"Sun","hosts":["a.b"],"config":{"city":"Oslo"}}"#).unwrap();
         assert_eq!((m.name.as_str(), m.interval, m.hosts.len()), ("Sun", 60, 1));
@@ -451,5 +489,21 @@ mod calendar_example_tests {
         assert_eq!(s.view.rows.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Standup", "Dentist"]);
         assert_eq!(s.toasts.len(), 1, "the notice before it starts");
         assert_eq!(s.toasts[0].0, "Standup");
+    }
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    use super::*;
+
+    /// Needs the network: `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs the network"]
+    fn a_redirect_to_another_host_is_refused_and_one_inside_the_host_works() {
+        let hosts = vec!["httpbin.org".to_owned()];
+        let err = fetch("https://httpbin.org/redirect-to?url=https%3A%2F%2Fexample.com%2F&status=302", &hosts).unwrap_err();
+        assert!(err.contains("example.com") && err.contains("not in the hosts"), "{err}");
+        let ok = fetch("https://httpbin.org/redirect-to?url=%2Fget&status=302", &hosts).unwrap();
+        assert!(ok.contains("httpbin.org/get"), "{ok}");
     }
 }
