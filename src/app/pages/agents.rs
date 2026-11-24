@@ -3,7 +3,7 @@ use crate::app::Notch;
 use crate::prelude::*;
 use std::time::Duration;
 
-const ROWS: usize = 4;
+const ROWS: usize = 3;
 
 /// "now", "5m" or "2h": how long ago the session last did something.
 fn ago(secs: u64) -> String {
@@ -27,6 +27,11 @@ impl Notch {
         if !self.agents.installed {
             p.text(middle, Align2::CENTER_CENTER, "Claude Code was not found on this PC.", font(12.0), fade(DIM, a));
             return;
+        }
+        let used = self.agents.tokens();
+        if used.input + used.output > 0 {
+            let text = format!("Today  {} in  \u{b7}  {} out", crate::tokens::compact(used.input), crate::tokens::compact(used.output));
+            p.text(o + vec2(OPEN_W / 2.0, OPEN_H - 14.0), Align2::CENTER_CENTER, text, font(10.5), fade(DIM, a));
         }
         let sessions = self.agents.sessions();
         if sessions.is_empty() {

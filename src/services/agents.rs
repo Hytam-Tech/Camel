@@ -180,6 +180,7 @@ fn scan(root: &Path, cache: &mut Cache) -> Vec<Session> {
 
 pub struct Service {
     state: Arc<Mutex<Vec<Session>>>,
+    tokens: Arc<Mutex<crate::tokens::Tokens>>,
     enabled: Arc<AtomicBool>,
     /// Claude Code is installed on this PC, so the page has something to show.
     pub installed: bool,
@@ -188,21 +189,26 @@ pub struct Service {
 impl Service {
     pub fn spawn(enabled: bool) -> Self {
         let state = Arc::new(Mutex::new(Vec::new()));
+        let tokens = Arc::new(Mutex::new(crate::tokens::Tokens::default()));
         let flag = Arc::new(AtomicBool::new(enabled));
         let root = projects_dir().filter(|d| d.is_dir());
         let installed = root.is_some();
         if let Some(root) = root {
-            let (state, flag) = (state.clone(), flag.clone());
+            let (state, flag, tokens) = (state.clone(), flag.clone(), tokens.clone());
             std::thread::spawn(move || {
                 let mut cache = Cache::new();
+                let mut counter = crate::tokens::Counter::default();
                 loop {
                     let found = if flag.load(Ordering::Relaxed) { scan(&root, &mut cache) } else { Vec::new() };
                     *state.lock().unwrap_or_else(PoisonError::into_inner) = found;
+                    if flag.load(Ordering::Relaxed) {
+                        *tokens.lock().unwrap_or_else(PoisonError::into_inner) = counter.today(&root, chrono::Local::now().date_naive());
+                    }
                     std::thread::sleep(Duration::from_secs(2));
                 }
             });
         }
-        Self { state, enabled: flag, installed }
+        Self { state, tokens, enabled: flag, installed }
     }
 
     pub fn set_enabled(&self, on: bool) {
@@ -213,6 +219,11 @@ impl Service {
     pub fn attention(&self) -> Option<Status> {
         let list = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         [Status::Waiting, Status::Working].into_iter().find(|w| list.iter().any(|s| s.status == *w))
+    }
+
+    /// What Claude Code used today, in tokens.
+    pub fn tokens(&self) -> crate::tokens::Tokens {
+        *self.tokens.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn sessions(&self) -> Vec<Session> {
