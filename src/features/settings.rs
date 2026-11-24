@@ -33,6 +33,8 @@ pub struct Settings {
     pub readings: bool,
     /// Tell when a browser download finishes and show that one is arriving, from the partial files in the Downloads folder.
     pub downloads: bool,
+    /// Run the plugins found in %APPDATA%Camelplugins.
+    pub plugins: bool,
     /// A city to use instead of the Windows location.
     pub city: String,
     /// Apps the user moved to another mixer channel, by lowercase app name.
@@ -70,6 +72,7 @@ impl Default for Settings {
             agents: true,
             readings: false,
             downloads: true,
+            plugins: true,
             city: String::new(),
             channel_overrides: Default::default(),
             route_to: String::new(),

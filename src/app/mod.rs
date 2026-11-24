@@ -13,8 +13,8 @@ use crate::platform::{self, HOTKEY_PRESSED, Tray};
 use crate::prelude::*;
 use crate::settings::{self, Settings};
 use crate::{
-    actions, agents, apps, channels, clipboard, downloads, focus, media, mixer, monitor, notes, ocr, radios, reminders, router, spotlight, system, update,
-    weather,
+    actions, agents, apps, channels, clipboard, downloads, focus, media, mixer, monitor, notes, ocr, plugins, radios, reminders, router, spotlight, system,
+    update, weather,
 };
 use chrono::Local;
 use global_hotkey::GlobalHotKeyManager;
@@ -38,6 +38,7 @@ fn tab_icon(t: Tab) -> fn(&egui::Painter, egui::Pos2, Color32) {
         Tab::Clipboard => ui::icon_clipboard,
         Tab::Apps => ui::icon_grid,
         Tab::Agents => ui::icon_agent,
+        Tab::Plugins => ui::icon_plugin,
         Tab::Settings => ui::icon_gear,
     }
 }
@@ -56,6 +57,7 @@ fn tab_name(t: Tab) -> &'static str {
         Tab::Clipboard => "Clipboard",
         Tab::Apps => "Apps",
         Tab::Agents => "Agents",
+        Tab::Plugins => "Plugins",
         Tab::Settings => "Settings",
     }
 }
@@ -73,6 +75,7 @@ fn tab_label(t: Tab) -> &'static str {
         Tab::Clipboard => "Clipboard",
         Tab::Apps => "Apps",
         Tab::Agents => "Claude Code",
+        Tab::Plugins => "Plugins",
         Tab::Settings => "Settings",
     }
 }
@@ -90,16 +93,17 @@ pub(crate) enum Tab {
     Mixer,
     Apps,
     Agents,
+    Plugins,
     Settings,
 }
 
-pub(crate) const MAIN_TABS: [Tab; 11] =
-    [Tab::Media, Tab::Mixer, Tab::Clock, Tab::Timer, Tab::Tasks, Tab::Shelf, Tab::Clipboard, Tab::Agents, Tab::Controls, Tab::Stats, Tab::Apps];
+pub(crate) const MAIN_TABS: [Tab; 12] =
+    [Tab::Media, Tab::Mixer, Tab::Plugins, Tab::Clock, Tab::Timer, Tab::Tasks, Tab::Shelf, Tab::Clipboard, Tab::Agents, Tab::Controls, Tab::Stats, Tab::Apps];
 
 /// The pages in four groups. In the tab bar a group is one unit: closed it is one icon, chosen it opens to show its
 /// pages, and the page you are on shows its name.
 pub(crate) const GROUPS: [(&str, &[Tab]); 4] = [
-    ("Media", &[Tab::Media, Tab::Mixer]),
+    ("Media", &[Tab::Media, Tab::Mixer, Tab::Plugins]),
     ("Time", &[Tab::Clock, Tab::Timer, Tab::Tasks]),
     ("Work", &[Tab::Shelf, Tab::Clipboard, Tab::Agents]),
     ("System", &[Tab::Controls, Tab::Stats, Tab::Apps]),
@@ -303,6 +307,7 @@ pub(crate) struct Notch {
     /// Claude Code sessions, and the state each had last time so a change can be announced once.
     agents: agents::Service,
     downloads: downloads::Service,
+    plugins: plugins::Service,
     /// The text of a clipboard picture being read, while Windows works on it.
     ocr: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     agents_seen: std::collections::HashMap<String, agents::Status>,
@@ -333,6 +338,7 @@ impl Notch {
         let weather = weather::Service::spawn(settings.weather, settings.city.clone());
         let agents = agents::Service::spawn(settings.agents);
         let downloads = downloads::Service::spawn(settings.downloads);
+        let plugins = plugins::Service::spawn(settings.plugins);
         let record = apps::load_record();
         let tray = platform::make_tray(settings.minimal);
         let hotkey = platform::register_hotkey(ctx, settings.spotlight);
@@ -426,6 +432,7 @@ impl Notch {
             weather,
             agents,
             downloads,
+            plugins,
             ocr: None,
             agents_seen: Default::default(),
             radios: radios::Radios::spawn(),
@@ -654,6 +661,9 @@ impl Notch {
         }
         if s.downloads != before.downloads {
             self.downloads.set_enabled(s.downloads);
+        }
+        if s.plugins != before.plugins {
+            self.plugins.set_enabled(s.plugins);
         }
         if s.weather != before.weather {
             self.weather.set_enabled(s.weather);
@@ -903,6 +913,13 @@ impl Notch {
             }
             Ok(_) => self.show_toast(ToastIcon::Clipboard, "No text found", "Nothing readable in that picture".to_owned()),
             Err(e) => self.show_toast(ToastIcon::Clipboard, "Could not read the picture", shorten(&e, 44)),
+        }
+    }
+
+    /// Shows the toasts the plugins asked for.
+    fn poll_plugins(&mut self) {
+        if let Some((title, body)) = self.plugins.take_toasts().pop() {
+            self.show_toast(ToastIcon::Apps, &title, body);
         }
     }
 
@@ -1165,6 +1182,7 @@ impl eframe::App for Notch {
         self.poll_update(ctx);
         self.poll_agents();
         self.poll_downloads();
+        self.poll_plugins();
         self.poll_ocr();
     }
 

@@ -10,6 +10,7 @@ pub(crate) mod mixer;
 pub(crate) mod monitor;
 pub(crate) mod ocr;
 pub(crate) mod platform;
+pub(crate) mod plugins;
 pub(crate) mod radios;
 pub(crate) mod rates;
 pub(crate) mod router;

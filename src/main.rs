@@ -10,7 +10,7 @@ mod services;
 // The modules live in folders; these names keep `crate::media`, `crate::ui` and so on short for every file.
 use app::{icons as ui, layout, prelude, widgets};
 use features::{actions, apps, channels, clipboard, color, currency, focus, notes, qr, reminders, settings, shell_icon, spotlight, worldtime};
-use services::{agents, downloads, loopback, lyrics, media, mixer, monitor, ocr, platform, radios, rates, router, system, tokens, update, weather};
+use services::{agents, downloads, loopback, lyrics, media, mixer, monitor, ocr, platform, plugins, radios, rates, router, system, tokens, update, weather};
 
 use app::Notch;
 use eframe::egui::{self, vec2};

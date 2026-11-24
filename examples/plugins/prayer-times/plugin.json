@@ -1,0 +1,11 @@
+{
+  "name": "Prayer times",
+  "description": "The five daily prayer times for a city, with the next one counted down in the closed notch. Times come from aladhan.com. The countdown uses this PC's clock, so use the city where the PC is.",
+  "hosts": ["api.aladhan.com"],
+  "interval": 30,
+  "config": {
+    "city": "London",
+    "country": "United Kingdom",
+    "method": 2
+  }
+}

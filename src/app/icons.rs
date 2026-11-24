@@ -542,3 +542,10 @@ pub fn icon_download(p: &Painter, c: Pos2, col: Color32) {
     path(p, c, &[(-4.5, -0.5), (0.0, 4.0), (4.5, -0.5)], 0.8, false, W, col);
     seg(p, c, (-6.0, 7.0), (6.0, 7.0), W, col);
 }
+
+/// A square with a plus: something added to Camel.
+pub fn icon_plugin(p: &Painter, c: Pos2, col: Color32) {
+    p.rect_stroke(Rect::from_center_size(c, vec2(13.5, 13.5)), 3.5, Stroke::new(W, col), StrokeKind::Inside);
+    seg(p, c, (-3.0, 0.0), (3.0, 0.0), W, col);
+    seg(p, c, (0.0, -3.0), (0.0, 3.0), W, col);
+}

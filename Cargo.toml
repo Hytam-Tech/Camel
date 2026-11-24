@@ -25,6 +25,7 @@ windows = { version = "0.62.2", features = ["Media_Control", "Storage_Streams", 
 winreg = "0.56.0"
 windows-core = "0.62"
 qrcode = { version = "0.15.0", default-features = false }
+rhai = { version = "1.27.0", default-features = false, features = ["std", "serde", "no_module"] }
 
 [profile.release]
 lto = true

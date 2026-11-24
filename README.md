@@ -18,6 +18,7 @@
   <a href="#install">Install</a> ·
   <a href="#features">Features</a> ·
   <a href="#spotlight-commands">Spotlight</a> ·
+  <a href="#plugins">Plugins</a> ·
   <a href="#privacy-and-security">Privacy</a> ·
   <a href="#build-from-source">Build</a> ·
   <a href="#contributing">Contributing</a>
@@ -28,7 +29,7 @@ notch, like the MacBook notch and Dynamic Island. Hover it and it springs open i
 with synced lyrics, per-app volume, clock, focus timer, file shelf, clipboard history, an app manager and a
 Spotlight-style launcher.
 
-- **Small and quiet.** One executable of about 7 MB, written in Rust with [egui](https://github.com/emilk/egui) (glow
+- **Small and quiet.** One executable of about 10 MB, written in Rust with [egui](https://github.com/emilk/egui) (glow
   backend). It trims its own memory when idle and hides while a fullscreen game or presentation is running.
 - **Private by default.** Clipboard history stays in memory. The only network requests are lyrics, update checks and
   the weather. Each can be switched off. See [Privacy and security](#privacy-and-security).
@@ -55,7 +56,7 @@ task with `schtasks /Delete /TN Camel /F`.
 - **Hover** the pill to open it. Move away to close it. With **Hover to expand** off, click it instead.
 - The tab bar has four groups. A closed group is one icon; click it and it opens to show its pages, with the page you are on
   named beside its icon:
-  - **Media**: Now playing, Mixer
+  - **Media**: Now playing, Mixer, Plugins
   - **Time**: Clock, Timer, Tasks
   - **Work**: Shelf, Clipboard, Agents
   - **System**: Controls, Stats, Apps
@@ -80,6 +81,7 @@ page has three groups, chosen with the chips at the top:
 |  | Clipboard history | Records what you copy. Off means Camel never reads the clipboard. |
 |  | Claude Code sessions | Lists your Claude Code sessions on the Agents page and tells you when one is done or needs you. Reads Claude Code's own transcripts on this PC; see [Privacy and security](#privacy-and-security). |
 |  | Download alerts | Shows a green arrow in the closed notch while a browser download arrives and a notice when it is done. It watches the partial files (`.crdownload`, `.part`) that Chrome, Edge and Firefox keep in your Downloads folder, and reads only their names and sizes. |
+|  | Plugins | Runs the plugins in `%APPDATA%\Camel\plugins`. See [Plugins](#plugins). |
 | Alerts | Privacy indicators | Shows dots while a microphone or camera is in use. |
 |  | Volume HUD | Shows a bar when the master volume or mute changes. |
 |  | Caps Lock and language | Shows a notice when Caps Lock or the keyboard language changes. |
@@ -208,6 +210,58 @@ web with DuckDuckGo.
 | `kill chrome` | Ends every running program whose name starts with it, after a second Enter. System programs (Explorer, `svchost`, …) and Camel itself are never offered. |
 | `5 km in miles`, `100 f to c`, `2 kg to lb` | Converts length, weight, volume, time, speed and temperature. Enter copies the result. |
 | `2*(3+4)` | Calculates. Enter copies the result. |
+
+## Plugins
+
+Camel can be extended with small scripts, so a feature that not everyone needs (prayer times, a calendar, a stock price)
+does not have to be part of Camel. A plugin is a folder in `%APPDATA%\Camel\plugins` with two files. Restart Camel after
+adding one. The **Plugins** page (in the Media group) shows one card for each plugin and opens that folder when there is none.
+There are examples in [`examples/plugins`](examples/plugins).
+
+`plugin.json`
+
+```json
+{
+  "name": "Prayer times",
+  "description": "What it does",
+  "hosts": ["api.aladhan.com"],
+  "interval": 30,
+  "config": { "city": "London" }
+}
+```
+
+`main.rhai`, in [Rhai](https://rhai.rs), a small scripting language:
+
+```rust
+fn tick() {
+    let t = now();
+    pill("It is " + t.hour + ":" + t.minute);          // a line in the closed notch, while no lyric shows
+    rows([["Hour", t.hour], ["City", config.city]]);   // lines on the plugin's card
+    toast("Hello", "from a plugin");                   // a notice (at most one every 5 seconds)
+}
+```
+
+`tick()` runs when Camel starts and then every `interval` seconds (at least 5). What a script can call:
+
+| Function | Does |
+|---|---|
+| `http_get(url)` | Fetches a page as text. Only `https`, only the hosts listed in `plugin.json`, 10 seconds and 1 MB at most. |
+| `json(text)` | Turns JSON text into a value: `json(text).data.items[0]`. |
+| `now()` | The local time as a map: `year`, `month`, `day`, `hour`, `minute`, `second`, `weekday` (1 is Monday) and `ts`. |
+| `pill(text)` | Text for the closed notch, 80 characters at most. The row is used by lyrics first, so a plugin's text shows when no lyric does. `pill("")` clears it. |
+| `rows([[label, value], ...])` | Up to 12 lines for the plugin's card. |
+| `toast(title, body)` | A notice, with a limit of one every 5 seconds for each plugin. |
+| `store_get(key)`, `store_set(key, value)` | Remembers values between runs, in memory only. They are gone when Camel quits. |
+| `config` | The `config` object of `plugin.json`. It cannot be changed, so copy a text before changing it in place. |
+
+Rhai functions cannot see global variables; keep constants inside `tick()` or pass them in.
+
+**Safety.** Camel runs as administrator, so a plugin is boxed in. A script has no way to read or write files, start
+programs, touch the clipboard or the registry, or import other scripts, and `eval` is turned off. One call may do only
+about a million operations, so an endless loop stops with an error. The network is the only thing outside it, and only
+the hosts in `plugin.json` are reachable: the Plugins page shows them as a tooltip over the plugin's name. Still, a plugin
+you install can show anything in the notch and contact its hosts, so install plugins from people you trust, and read the
+two small files first. Turn **Plugins** off in Settings to stop them all. A script that fails shows its error in red on its card.
 
 ## Privacy and security
 

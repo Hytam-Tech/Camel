@@ -128,12 +128,14 @@ impl Notch {
     /// how big that is, 0 when there is no line.
     fn draw_lyric_row(&self, p: &egui::Painter, rect: Rect, m: &media::State, a: f32) {
         let shift = self.settings.lyric_offset(&m.track_key());
-        let Some(line) = m.lyric_line(shift).filter(|_| self.settings.lyrics) else {
+        // a plugin may use the row while no lyric line is shown
+        let lyric = m.lyric_line(shift).filter(|_| self.settings.lyrics).map(str::to_owned);
+        let Some(line) = lyric.or_else(|| self.plugins.pill()) else {
             self.lyric_w.set(0.0);
             self.lyric_h.set(0.0);
             return;
         };
-        let line = crate::widgets::clean_text(line);
+        let line = crate::widgets::clean_text(&line);
         // PLACEHOLDER: the colour is chosen when the galley is painted, so each line can fade by itself
         let white = Color32::PLACEHOLDER;
         let room = LYRIC_MAX_W - LYRIC_PAD;
@@ -398,6 +400,7 @@ impl Notch {
             Tab::Timer => self.tab_timer(ui, o, content),
             Tab::Apps => self.tab_apps(ui, o, content),
             Tab::Agents => self.tab_agents(ui, o, content),
+            Tab::Plugins => self.tab_plugins(ui, o, content),
             Tab::Tasks => self.tab_tasks(ui, o, content),
             Tab::Controls => self.tab_controls(ui, o, content),
             Tab::Stats => self.tab_stats(ui, o, content),

@@ -8,6 +8,7 @@ pub(crate) mod clock;
 mod controls;
 mod media;
 mod mixer;
+mod plugins;
 mod settings;
 mod shelf;
 mod stats;
