@@ -38,6 +38,19 @@ impl Notch {
         }
         let time = ui.input(|i| i.time) as f32;
         ui::equalizer(&p, pos2(c.x + half - 23.0, c.y), 4, m.playing, time, fade(self.accent(), a), 15.0);
+        // a Claude Code session that works breathes beside the equalizer; one that waits for you stays orange
+        if self.settings.agents
+            && let Some(status) = self.agents.attention()
+        {
+            let (col, glow) = match status {
+                crate::agents::Status::Waiting => (ORANGE, 1.0),
+                _ => {
+                    p.ctx().request_repaint_after(Duration::from_millis(33));
+                    (self.accent(), 0.5 + 0.5 * (time * 4.0).sin().abs())
+                }
+            };
+            p.circle_filled(pos2(c.x + half - 23.0 - 17.0, c.y), 3.0, fade(col, a * glow));
+        }
 
         if !self.dots_active() {
             let running = self.focus.running();

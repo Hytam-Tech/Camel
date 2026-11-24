@@ -209,6 +209,12 @@ impl Service {
         self.enabled.store(on, Ordering::Relaxed);
     }
 
+    /// What deserves a glance in the closed notch: a session that waits for you, else one that works.
+    pub fn attention(&self) -> Option<Status> {
+        let list = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        [Status::Waiting, Status::Working].into_iter().find(|w| list.iter().any(|s| s.status == *w))
+    }
+
     pub fn sessions(&self) -> Vec<Session> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
