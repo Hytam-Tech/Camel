@@ -64,7 +64,7 @@ task with `schtasks /Delete /TN Camel /F`.
 - **Alt+Space** opens Spotlight.
 - **Gear icon** opens settings. Quit lives there and in the tray menu.
 
-Settings are saved to `%APPDATA%\Camel\settings.json`. Everything is on by default except **Start with Windows**. The Settings
+Settings are saved to `%APPDATA%\Camel\settings.json`. Everything is on by default except **Start with Windows** and **CPU and RAM in the notch**. The Settings
 page has three groups, chosen with the chips at the top:
 
 | Group | Setting | Effect |
