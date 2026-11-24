@@ -30,6 +30,8 @@ pub enum Action {
     Update,
     /// Copy a report about the audio devices and apps, for a bug report.
     Diagnostics,
+    /// Copy the text in the picture on the clipboard (a screenshot, say), read by the OCR of Windows.
+    Ocr,
     Timer(Duration),
     Kill(String),
 }
@@ -146,7 +148,7 @@ pub fn sleep() {
 }
 
 /// Keywords that name a system action. Typing three letters or more of one is enough.
-const KEYWORDS: [(&str, &[&str]); 11] = [
+const KEYWORDS: [(&str, &[&str]); 12] = [
     ("lock", &["lock", "lock screen"]),
     ("sleep", &["sleep", "suspend"]),
     ("restart", &["restart", "reboot"]),
@@ -158,6 +160,7 @@ const KEYWORDS: [(&str, &[&str]); 11] = [
     ("notes", &["notes", "my notes", "open notes"]),
     ("update", &["update", "updates", "check for updates", "check updates", "version"]),
     ("diagnostics", &["diagnostics", "diagnose", "audio report"]),
+    ("ocr", &["ocr", "scan text", "read text", "text from image", "text from picture"]),
 ];
 
 fn keyword_match(q: &str) -> Option<&'static str> {
@@ -214,6 +217,7 @@ pub fn suggest(query: &str, awake: bool, pending: &[crate::reminders::Reminder])
             "mic" => add(Action::Mute(true), "Mute or unmute the microphone", "Action"),
             "notes" => add(Action::OpenNotes, "Open notes", "Your quick notes"),
             "diagnostics" => add(Action::Diagnostics, "Copy a diagnostic report", "Audio devices, apps and channels, for a bug report"),
+            "ocr" => add(Action::Ocr, "Copy the text in the picture on the clipboard", "Press Win+Shift+S to grab a screenshot first"),
             "update" => add(Action::Update, "Check for updates", &format!("Camel {}", crate::update::VERSION)),
             _ if awake => add(Action::KeepAwake, "Let this PC sleep again", "Keep awake is on"),
             _ => add(Action::KeepAwake, "Keep this PC awake", "Stops the screen and sleep from turning off"),
@@ -354,6 +358,8 @@ mod tests {
         assert_eq!(one("mic"), Some(Action::Mute(true)));
         assert_eq!(one("mute mic"), Some(Action::Mute(true)));
         assert_eq!(one("notes"), Some(Action::OpenNotes));
+        assert_eq!(one("ocr"), Some(Action::Ocr));
+        assert_eq!(one("read text"), Some(Action::Ocr));
         assert!(matches!(one("remind 15m stretch"), Some(Action::Remind(spec)) if spec.text == "stretch"));
         assert!(matches!(one("TODO Buy Milk"), Some(Action::Remind(spec)) if spec.text == "Buy Milk" && spec.due.is_none()));
         assert_eq!(one("remind 15m"), None, "a reminder needs text");

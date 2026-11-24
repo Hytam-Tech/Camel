@@ -115,16 +115,10 @@ impl Notch {
             }
         }
         if let Some(i) = read
-            && self.ocr.is_none()
             && let clipboard::Item::Image(pic) = &self.history.items()[i].item
             && let Some((w, h, rgba)) = pic.to_rgba()
         {
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.ocr = Some(rx);
-            std::thread::spawn(move || {
-                let _ = tx.send(crate::ocr::recognize(w, h, rgba));
-            });
-            self.show_toast(ToastIcon::Clipboard, "Reading the picture", "One moment".to_owned());
+            self.read_picture(w, h, rgba);
         }
         if let Some(i) = pin
             && !self.history.toggle_pin(i)

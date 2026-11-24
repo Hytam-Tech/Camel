@@ -12,7 +12,9 @@ pub(crate) mod widgets;
 use crate::platform::{self, HOTKEY_PRESSED, Tray};
 use crate::prelude::*;
 use crate::settings::{self, Settings};
-use crate::{actions, agents, apps, channels, clipboard, focus, media, mixer, monitor, notes, radios, reminders, router, spotlight, system, update, weather};
+use crate::{
+    actions, agents, apps, channels, clipboard, focus, media, mixer, monitor, notes, ocr, radios, reminders, router, spotlight, system, update, weather,
+};
 use chrono::Local;
 use global_hotkey::GlobalHotKeyManager;
 use global_hotkey::hotkey::HotKey;
@@ -534,6 +536,10 @@ impl Notch {
                 }
                 self.show_toast(ToastIcon::Clipboard, "Diagnostics copied", "Paste it into a bug report".to_owned());
             }
+            Ocr => match arboard::Clipboard::new().and_then(|mut c| c.get_image()) {
+                Ok(img) => self.read_picture(img.width as u32, img.height as u32, img.bytes.into_owned()),
+                Err(_) => self.show_toast(ToastIcon::Clipboard, "No picture on the clipboard", "Press Win+Shift+S to grab a screenshot".to_owned()),
+            },
             Weather => self.set_weather(!self.settings.weather),
             City(name) => {
                 self.settings.city.clone_from(&name);
@@ -844,6 +850,19 @@ impl Notch {
             t.until = Instant::now() + Duration::from_secs(8);
         }
         monitor::beep();
+    }
+
+    /// Starts reading the text in a picture. The result is picked up by `poll_ocr`.
+    pub(crate) fn read_picture(&mut self, w: u32, h: u32, rgba: Vec<u8>) {
+        if self.ocr.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.ocr = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(ocr::recognize(w, h, rgba));
+        });
+        self.show_toast(ToastIcon::Clipboard, "Reading the picture", "One moment".to_owned());
     }
 
     /// Puts the text Windows read from a picture on the clipboard and says so.
