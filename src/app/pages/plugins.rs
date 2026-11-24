@@ -56,7 +56,7 @@ impl Notch {
                 continue;
             }
             for (r, (label, value)) in v.rows.iter().take(MAX_ROWS).enumerate() {
-                let y = card.top() + 30.0 + r as f32 * 15.0;
+                let y = card.top() + 28.0 + r as f32 * 13.5;
                 clip.text(pos2(card.left() + ROW_PAD, y), Align2::LEFT_CENTER, label, font(10.5), fade(GRAY, a));
                 clip.text(pos2(card.right() - ROW_PAD, y), Align2::RIGHT_CENTER, value, bold(10.5), fade(Color32::WHITE, a));
             }
