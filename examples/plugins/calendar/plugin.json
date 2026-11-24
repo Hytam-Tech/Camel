@@ -1,0 +1,10 @@
+{
+  "name": "Calendar",
+  "description": "The next events of a calendar from its private .ics link (Google Calendar: Settings, your calendar, Secret address in iCal format). Shows the next event in the closed notch and tells you before it starts.",
+  "hosts": ["calendar.google.com"],
+  "interval": 30,
+  "config": {
+    "url": "https://calendar.google.com/calendar/ical/EXAMPLE/private-SECRET/basic.ics",
+    "remind_minutes": 10
+  }
+}

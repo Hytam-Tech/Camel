@@ -7,6 +7,7 @@ pub(crate) mod clipboard;
 pub(crate) mod color;
 pub(crate) mod currency;
 pub(crate) mod focus;
+pub(crate) mod ics;
 pub(crate) mod notes;
 pub(crate) mod qr;
 pub(crate) mod reminders;

@@ -248,6 +248,8 @@ fn tick() {
 | `http_get(url)` | Fetches a page as text. Only `https`, only the hosts listed in `plugin.json`, 10 seconds and 1 MB at most. |
 | `json(text)` | Turns JSON text into a value: `json(text).data.items[0]`. |
 | `now()` | The local time as a map: `year`, `month`, `day`, `hour`, `minute`, `second`, `weekday` (1 is Monday) and `ts`. |
+| `ics(text, from, to)` | Reads a calendar (.ics) text and returns the events between two unix times as a list of maps with `summary`, `start`, `end` (unix seconds) and `all_day`. Repeating events (daily, weekly on chosen days, monthly, yearly, with `INTERVAL`, `COUNT`, `UNTIL` and `EXDATE`) are expanded. Times with a time zone name are read as this PC's time. |
+| `fmt_time(ts, format)` | A unix time as local text, for example `fmt_time(e.start, "%a %H:%M")`. |
 | `pill(text)` | Text for the closed notch, 80 characters at most. The row is used by lyrics first, so a plugin's text shows when no lyric does. `pill("")` clears it. |
 | `rows([[label, value], ...])` | Up to 12 lines for the plugin's card. |
 | `toast(title, body)` | A notice, with a limit of one every 5 seconds for each plugin. |

@@ -119,6 +119,21 @@ impl Runner {
             let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
             rhai::serde::to_dynamic(value)
         });
+        engine.register_fn("ics", |text: &str, from: i64, to: i64| -> Array {
+            crate::ics::events(text, from, to)
+                .into_iter()
+                .take(200)
+                .map(|e| {
+                    let mut m = Map::new();
+                    m.insert("summary".into(), e.summary.into());
+                    m.insert("start".into(), e.start.into());
+                    m.insert("end".into(), e.end.into());
+                    m.insert("all_day".into(), e.all_day.into());
+                    m.into()
+                })
+                .collect()
+        });
+        engine.register_fn("fmt_time", |ts: i64, fmt: &str| crate::ics::format_time(ts, fmt));
         engine.register_fn("now", || -> Map {
             use chrono::{Datelike, Local, Timelike};
             let t = Local::now();
@@ -349,6 +364,22 @@ mod tests {
     }
 
     #[test]
+    fn a_script_can_read_a_calendar_and_format_times() {
+        let (state, result) = run(
+            &Manifest::default(),
+            r#"
+            fn tick() {
+                let text = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Lunch\nDTSTART:20261124T120000\nDTEND:20261124T130000\nEND:VEVENT\nEND:VCALENDAR";
+                let events = ics(text, 0, 4102444800);
+                pill(events[0].summary + " " + fmt_time(events[0].start, "%H:%M") + " " + events.len());
+            }
+            "#,
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(lock(&state).view.pill, "Lunch 12:00 1");
+    }
+
+    #[test]
     fn toasts_are_limited_and_errors_are_reported() {
         let (state, result) = run(&Manifest::default(), r#"fn tick() { toast("a", "b"); toast("c", "d"); }"#);
         assert_eq!(result, Ok(()));
@@ -388,5 +419,37 @@ mod example_tests {
         assert!(view.rows.iter().all(|(_, t)| t.len() == 5 && t.as_bytes()[2] == b':'), "{view:?}");
         assert!(view.pill.contains(" in "), "{}", view.pill);
         eprintln!("pill: {}\nrows: {:?}", view.pill, view.rows);
+    }
+}
+
+#[cfg(test)]
+mod calendar_example_tests {
+    use super::*;
+
+    /// Runs the calendar example on a calendar made for the occasion (the page fetch is swapped for the text).
+    #[test]
+    fn the_calendar_example_shows_the_next_event_and_tells_before_it_starts() {
+        use chrono::{Duration as D, Local};
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join("plugins").join("calendar");
+        let (manifest, script) = read_plugin(&dir).unwrap();
+        let at = |m: i64| (Local::now() + D::minutes(m)).format("%Y%m%dT%H%M%S").to_string();
+        let ics = format!(
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Standup\nDTSTART:{}\nDTEND:{}\nEND:VEVENT\nBEGIN:VEVENT\nSUMMARY:Dentist\nDTSTART:{}\nDTEND:{}\nEND:VEVENT\nEND:VCALENDAR",
+            at(6),
+            at(36),
+            at(26 * 60),
+            at(27 * 60)
+        );
+        // a Rhai string cannot hold a real line break, so the breaks are written as \n
+        let script = script.replace("http_get(config.url)", &format!("\"{}\"", ics.replace('\n', "\\n")));
+        assert!(script.contains("Standup"), "the fetch was swapped");
+        let state: State = Arc::default();
+        let mut runner = Runner::new(&manifest, &script, &state).unwrap();
+        runner.tick().unwrap();
+        let s = lock(&state);
+        assert!(s.view.pill.starts_with("Standup \u{b7} in "), "{}", s.view.pill);
+        assert_eq!(s.view.rows.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Standup", "Dentist"]);
+        assert_eq!(s.toasts.len(), 1, "the notice before it starts");
+        assert_eq!(s.toasts[0].0, "Standup");
     }
 }
