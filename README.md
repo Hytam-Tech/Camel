@@ -200,6 +200,8 @@ web with DuckDuckGo.
 | `update`, `version` | Checks for a newer version, or installs the one that was found. |
 | `mute`, `mic` | Mutes or unmutes the speakers (the volume HUD shows it) or the default microphone. |
 | `clip`, `clip invoice` | Lists the last texts you copied, or the ones that contain the word. Enter copies the one you pick again. |
+| `qr https://example.com` | Puts a QR code for the text on the clipboard as a picture. Paste it anywhere. |
+| `#ff8800`, `rgb(255,136,0)`, `color ff8800` | Converts a colour between hex and rgb, with the hsl value. Enter copies the result. |
 | `ocr`, `read text` | Copies the text in the picture on the clipboard (press Win+Shift+S for a screenshot first), read by the OCR that comes with Windows. |
 | `note buy milk` | Saves a dated line to `%APPDATA%\Camel\notes.txt`. `notes` opens that file. |
 | `kill chrome` | Ends every running program whose name starts with it, after a second Enter. System programs (Explorer, `svchost`, …) and Camel itself are never offered. |

@@ -543,6 +543,15 @@ impl Notch {
                 }
                 self.show_toast(ToastIcon::Clipboard, "Copied", short);
             }
+            Qr(text) => match crate::qr::render(&text) {
+                Some((width, height, rgba)) => {
+                    if let Ok(mut c) = arboard::Clipboard::new() {
+                        let _ = c.set_image(arboard::ImageData { width, height, bytes: std::borrow::Cow::Owned(rgba) });
+                    }
+                    self.show_toast(ToastIcon::Clipboard, "QR code copied", "Paste it into a chat or a document".to_owned());
+                }
+                None => self.show_toast(ToastIcon::Clipboard, "Too long for a QR code", "Try a shorter text".to_owned()),
+            },
             Ocr => match arboard::Clipboard::new().and_then(|mut c| c.get_image()) {
                 Ok(img) => self.read_picture(img.width as u32, img.height as u32, img.bytes.into_owned()),
                 Err(_) => self.show_toast(ToastIcon::Clipboard, "No picture on the clipboard", "Press Win+Shift+S to grab a screenshot".to_owned()),

@@ -34,6 +34,8 @@ pub enum Action {
     Ocr,
     /// Copy this text again, from a clipboard history row in Spotlight.
     CopyText(String),
+    /// Put a QR code for this text on the clipboard as a picture.
+    Qr(String),
     Timer(Duration),
     Kill(String),
 }
@@ -197,6 +199,8 @@ pub fn suggest(query: &str, awake: bool, pending: &[crate::reminders::Reminder])
         add(Action::Weather, "Switch the weather on or off", "Temperature and humidity on the Clock page");
     } else if q == "snooze" {
         add(Action::Snooze, "Snooze the last reminder", "Ask again in 10 minutes");
+    } else if let Some(text) = query.trim().get(3..).filter(|_| q.starts_with("qr ")).map(str::trim).filter(|t| !t.is_empty()) {
+        add(Action::Qr(text.to_owned()), "Copy a QR code for this text", text);
     } else if let Some(text) = query.trim().get(5..).filter(|_| q.starts_with("note ")).map(str::trim).filter(|t| !t.is_empty()) {
         add(Action::Note(text.to_owned()), "Save note", text);
     } else if let Some(name) = q.strip_prefix("kill ").or_else(|| q.strip_prefix("quit ")) {
@@ -361,6 +365,8 @@ mod tests {
         assert_eq!(one("mute mic"), Some(Action::Mute(true)));
         assert_eq!(one("notes"), Some(Action::OpenNotes));
         assert_eq!(one("ocr"), Some(Action::Ocr));
+        assert_eq!(one("QR https://Example.com"), Some(Action::Qr("https://Example.com".into())));
+        assert_eq!(one("qr "), None, "a QR code needs a text");
         assert_eq!(one("read text"), Some(Action::Ocr));
         assert!(matches!(one("remind 15m stretch"), Some(Action::Remind(spec)) if spec.text == "stretch"));
         assert!(matches!(one("TODO Buy Milk"), Some(Action::Remind(spec)) if spec.text == "Buy Milk" && spec.due.is_none()));

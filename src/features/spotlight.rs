@@ -96,7 +96,11 @@ pub fn search(index: &Index, query: &str, awake: bool, pending: &[crate::reminde
     if let Some(v) = calc(&q) {
         hits.push(Hit { action: None, kind: Kind::Calc, title: fmt_num(v), detail: format!("{query} ="), path: PathBuf::new() });
     }
-    if let Some((title, detail)) = crate::actions::convert(query).or_else(|| crate::worldtime::answer(query)).or_else(|| crate::currency::answer(query)) {
+    if let Some((title, detail)) = crate::actions::convert(query)
+        .or_else(|| crate::worldtime::answer(query))
+        .or_else(|| crate::currency::answer(query))
+        .or_else(|| crate::color::answer(query))
+    {
         hits.push(Hit { action: None, kind: Kind::Calc, title, detail, path: PathBuf::new() });
     }
     // "clip" lists the last texts you copied, "clip invoice" the ones that contain the word
