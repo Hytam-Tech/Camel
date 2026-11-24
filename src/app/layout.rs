@@ -5,6 +5,8 @@ use eframe::egui::{Vec2, vec2};
 
 pub(crate) const PILL_W: f32 = 196.0;
 pub(crate) const PILL_H: f32 = 34.0;
+/// How much wider the closed notch is when it shows CPU and RAM.
+pub(crate) const READINGS_W: f32 = 64.0;
 /// The closed notch grows to show a lyric line under the clock: the room kept left and right of it, how much taller the
 /// notch gets, and the widest it becomes.
 pub(crate) const LYRIC_PAD: f32 = 32.0;

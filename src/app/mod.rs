@@ -966,7 +966,7 @@ impl Notch {
             Mode::Toast => TOAST,
             Mode::Compact if self.settings.minimal => MINIMAL,
             Mode::Compact => {
-                let base = PILL_W + if self.dots_active() { 30.0 } else { 0.0 };
+                let base = PILL_W + if self.dots_active() { 30.0 } else { 0.0 } + if self.settings.readings { READINGS_W } else { 0.0 };
                 let lyric = self.lyric_w.get();
                 if lyric > 0.0 { vec2(lyric.max(base), PILL_H + self.lyric_h.get().max(LYRIC_EXTRA_H)) } else { vec2(base, PILL_H) }
             }

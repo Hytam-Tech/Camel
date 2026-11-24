@@ -29,6 +29,8 @@ pub struct Settings {
     pub weather: bool,
     /// Show the Claude Code sessions on this PC (read from its local transcripts) and tell when one is done or needs you.
     pub agents: bool,
+    /// CPU and memory use in the closed notch, in a strip beside the cover.
+    pub readings: bool,
     /// A city to use instead of the Windows location.
     pub city: String,
     /// Apps the user moved to another mixer channel, by lowercase app name.
@@ -64,6 +66,7 @@ impl Default for Settings {
             accent: 0,
             weather: true,
             agents: true,
+            readings: false,
             city: String::new(),
             channel_overrides: Default::default(),
             route_to: String::new(),

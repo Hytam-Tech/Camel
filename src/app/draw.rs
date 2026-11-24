@@ -36,6 +36,13 @@ impl Notch {
                 ui::music_note(&p, art.center(), fade(GRAY, a), 0.8);
             }
         }
+        if self.settings.readings {
+            let s = &self.monitor.stats;
+            let x = art.right() + GAP;
+            for (dy, text) in [(-6.0, format!("CPU {:.0}%", s.cpu)), (6.0, format!("RAM {:.0}%", s.ram))] {
+                p.text(pos2(x, c.y + dy), Align2::LEFT_CENTER, text, font(9.5), fade(GRAY, a));
+            }
+        }
         let time = ui.input(|i| i.time) as f32;
         ui::equalizer(&p, pos2(c.x + half - 23.0, c.y), 4, m.playing, time, fade(self.accent(), a), 15.0);
         // a Claude Code session that works breathes beside the equalizer; one that waits for you stays orange

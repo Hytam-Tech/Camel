@@ -83,6 +83,7 @@ page has three groups, chosen with the chips at the top:
 |  | Volume HUD | Shows a bar when the master volume or mute changes. |
 |  | Caps Lock and language | Shows a notice when Caps Lock or the keyboard language changes. |
 |  | Network and audio alerts | Shows a notice when the internet drops or returns and when the default audio output changes (headphones, Bluetooth speakers). |
+|  | CPU and RAM in the notch | Shows the processor and memory use as two small lines beside the cover in the closed notch, which gets a little wider. Off by default. |
 
 ## Features
 

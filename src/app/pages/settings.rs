@@ -58,6 +58,7 @@ impl Notch {
                 ("Volume HUD", &mut s.volume_hud),
                 ("Caps Lock and language", &mut s.key_toasts),
                 ("Network and audio alerts", &mut s.device_toasts),
+                ("CPU and RAM in the notch", &mut s.readings),
             ],
         };
 
