@@ -26,7 +26,7 @@ impl Notch {
         let alive: std::collections::HashSet<u64> =
             self.history.items().iter().filter_map(|s| if let clipboard::Item::Image(p) = &s.item { Some(p.id) } else { None }).collect();
         self.clip_thumbs.retain(|k, _| alive.contains(k));
-        let (mut pick, mut remove, mut pin) = (None, None, None);
+        let (mut pick, mut remove, mut pin, mut read) = (None, None, None, None);
         for (slot, idx) in (self.clip_scroll..n).take(3).enumerate() {
             let row = Rect::from_min_size(o + vec2(MARGIN, CLIP_TOP + slot as f32 * ROW_PITCH), vec2(OPEN_W - 2.0 * MARGIN, ROW_H));
             let resp = hit(ui, &format!("clip{idx}"), row);
@@ -83,8 +83,17 @@ impl Notch {
                 if r.clicked() {
                     pin = Some(idx);
                 }
+                // a picture can be read for its text: Windows OCR, on this PC
+                if matches!(self.history.items()[idx].item, clipboard::Item::Image(_)) {
+                    let t = Rect::from_center_size(pos2(b.left() - 18.0, row.center().y), vec2(36.0, ROW_H));
+                    let r = hit(ui, &format!("ocr{idx}"), t).on_hover_text("Copy the text in this picture");
+                    p.text(t.right_center(), Align2::RIGHT_CENTER, "Text", bold(10.5), fade(if r.hovered() { Color32::WHITE } else { GRAY }, a));
+                    if r.clicked() {
+                        read = Some(idx);
+                    }
+                }
             }
-            if resp.clicked() && pin != Some(idx) {
+            if resp.clicked() && pin != Some(idx) && read != Some(idx) {
                 pick = Some(idx);
             }
             if resp.secondary_clicked() {
@@ -104,6 +113,18 @@ impl Notch {
                     }
                 }
             }
+        }
+        if let Some(i) = read
+            && self.ocr.is_none()
+            && let clipboard::Item::Image(pic) = &self.history.items()[i].item
+            && let Some((w, h, rgba)) = pic.to_rgba()
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.ocr = Some(rx);
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::ocr::recognize(w, h, rgba));
+            });
+            self.show_toast(ToastIcon::Clipboard, "Reading the picture", "One moment".to_owned());
         }
         if let Some(i) = pin
             && !self.history.toggle_pin(i)

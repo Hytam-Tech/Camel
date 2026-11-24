@@ -7,6 +7,7 @@ pub(crate) mod lyrics;
 pub(crate) mod media;
 pub(crate) mod mixer;
 pub(crate) mod monitor;
+pub(crate) mod ocr;
 pub(crate) mod platform;
 pub(crate) mod radios;
 pub(crate) mod rates;

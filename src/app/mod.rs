@@ -298,6 +298,8 @@ pub(crate) struct Notch {
     weather: weather::Service,
     /// Claude Code sessions, and the state each had last time so a change can be announced once.
     agents: agents::Service,
+    /// The text of a clipboard picture being read, while Windows works on it.
+    ocr: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     agents_seen: std::collections::HashMap<String, agents::Status>,
     /// Wi-Fi and Bluetooth, and the mute state of the microphone and speakers as the controls page last read them.
     radios: radios::Radios,
@@ -417,6 +419,7 @@ impl Notch {
             route_devices: Vec::new(),
             weather,
             agents,
+            ocr: None,
             agents_seen: Default::default(),
             radios: radios::Radios::spawn(),
             controls_at: Instant::now() - Duration::from_secs(5),
@@ -843,6 +846,23 @@ impl Notch {
         monitor::beep();
     }
 
+    /// Puts the text Windows read from a picture on the clipboard and says so.
+    fn poll_ocr(&mut self) {
+        let Some(rx) = &self.ocr else { return };
+        let Ok(result) = rx.try_recv() else { return };
+        self.ocr = None;
+        match result {
+            Ok(text) if !text.trim().is_empty() => {
+                if let Ok(mut c) = arboard::Clipboard::new() {
+                    let _ = c.set_text(text.clone());
+                }
+                self.show_toast(ToastIcon::Clipboard, "Text copied", shorten(&clipboard::one_line(&text, 60), 40));
+            }
+            Ok(_) => self.show_toast(ToastIcon::Clipboard, "No text found", "Nothing readable in that picture".to_owned()),
+            Err(e) => self.show_toast(ToastIcon::Clipboard, "Could not read the picture", shorten(&e, 44)),
+        }
+    }
+
     /// Tells once when a Claude Code session that was working is done or waits for you.
     fn poll_agents(&mut self) {
         use agents::Status;
@@ -1094,6 +1114,7 @@ impl eframe::App for Notch {
         self.poll_reminders();
         self.poll_update(ctx);
         self.poll_agents();
+        self.poll_ocr();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {

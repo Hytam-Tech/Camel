@@ -91,7 +91,7 @@ page has three groups, chosen with the chips at the top:
 | **Now playing** | Title, artist, album art, seek bar and transport controls for any app that uses Windows media controls (Spotify, browsers, players), with synced lyrics from [lrclib.net](https://lrclib.net) in a scrolling, Spotify-style view. |
 | **Shelf** | Drag files onto the notch to park them, click to open, right-click to remove. |
 | **Agents** | The Claude Code sessions of the last two hours: project, title, and whether each is working, needs you or is done. A toast tells you when a working session finishes or stops to ask. The state is a guess from the last transcript entry, so a long-running tool can show as "Needs you". |
-| **Clipboard history** | The last eight things you copied, text and pictures. Click to copy again, right-click to remove, hover to pin. Kept in memory only. |
+| **Clipboard history** | The last eight things you copied, text and pictures. Click to copy again, right-click to remove, hover to pin. Hover a picture and click **Text** to copy the text in it, read by the OCR that comes with Windows (on this PC, nothing is sent; it needs an OCR language pack for your language). Kept in memory only. |
 | **Clock** | Time, date and the whole month, with today marked. It follows the Windows 12 or 24-hour setting. The notch grows by 14 px in months that need six rows. |
 | **Focus timer** | A countdown with a progress ring and a length you set yourself, from 1 second to 3 hours. The time left shows in the closed pill, with a ring beside it. Optional rounds run focus and breaks on their own. |
 | **Mixer** | A channel mixer in the style of Elgato Wave Link: playing apps are grouped into System, Music, Browser, Voice and Game channels, each with a fader, a level meter and a mute button, plus a master strip. |
@@ -227,6 +227,8 @@ uses. Camel remembers a finished uninstall in `%APPDATA%\Camel\uninstall.json` u
 closing Camel does not lose the list and a failed clean up can be retried. Files that Windows will not release are deleted
 for good at the next restart only after a second **Clean up** click. Uninstallers of per-user programs start without
 administrator rights.
+
+**Picture text.** The **Text** button on a clipboard picture reads it with the OCR engine of Windows, on this PC. The picture is not sent anywhere.
 
 **Claude Code sessions.** The Agents page reads the end of the newest `.jsonl` files under `%USERPROFILE%.claudeprojects` (the transcripts Claude Code writes) to see the project folder, the title and the last message type. It does not store or send their content, and installs nothing into Claude Code. Turn **Claude Code sessions** off and Camel stops reading them.
 
