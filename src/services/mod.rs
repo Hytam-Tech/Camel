@@ -1,6 +1,7 @@
 //! Everything that touches Windows APIs or the network. Most services run a worker thread and expose a cheap
 //! `state()`/`status()` snapshot the UI reads every frame.
 
+pub(crate) mod agents;
 pub(crate) mod loopback;
 pub(crate) mod lyrics;
 pub(crate) mod media;

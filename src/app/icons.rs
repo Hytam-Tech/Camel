@@ -529,3 +529,9 @@ pub fn ring(p: &Painter, c: Pos2, r: f32, frac: f32, col: Color32, track: Color3
         .collect();
     p.add(Shape::line(pts, Stroke::new(2.0, col)));
 }
+
+/// A terminal prompt: Claude Code and other agents that work in one.
+pub fn icon_agent(p: &Painter, c: Pos2, col: Color32) {
+    path(p, c, &[(-6.5, -4.5), (-1.5, 0.0), (-6.5, 4.5)], 0.8, false, W, col);
+    seg(p, c, (1.5, 5.0), (7.5, 5.0), W, col);
+}

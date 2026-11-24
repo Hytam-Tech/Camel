@@ -205,6 +205,7 @@ impl Notch {
             ToastIcon::Offline => (RED, ui::icon_wifi),
             ToastIcon::Battery => (GREEN, ui::icon_battery),
             ToastIcon::BatteryLow => (RED, ui::icon_battery),
+            ToastIcon::Agent => (accent_color(), ui::icon_agent),
         };
         ui::tile(&p, icon, fade(bg, a));
         glyph(&p, icon.center(), fade(Color32::WHITE, a));
@@ -367,6 +368,7 @@ impl Notch {
             Tab::Clipboard => self.tab_clipboard(ui, o, content),
             Tab::Timer => self.tab_timer(ui, o, content),
             Tab::Apps => self.tab_apps(ui, o, content),
+            Tab::Agents => self.tab_agents(ui, o, content),
             Tab::Tasks => self.tab_tasks(ui, o, content),
             Tab::Controls => self.tab_controls(ui, o, content),
             Tab::Stats => self.tab_stats(ui, o, content),

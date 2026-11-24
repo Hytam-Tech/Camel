@@ -12,7 +12,7 @@ pub(crate) mod widgets;
 use crate::platform::{self, HOTKEY_PRESSED, Tray};
 use crate::prelude::*;
 use crate::settings::{self, Settings};
-use crate::{actions, apps, channels, clipboard, focus, media, mixer, monitor, notes, radios, reminders, router, spotlight, system, update, weather};
+use crate::{actions, agents, apps, channels, clipboard, focus, media, mixer, monitor, notes, radios, reminders, router, spotlight, system, update, weather};
 use chrono::Local;
 use global_hotkey::GlobalHotKeyManager;
 use global_hotkey::hotkey::HotKey;
@@ -34,6 +34,7 @@ fn tab_icon(t: Tab) -> fn(&egui::Painter, egui::Pos2, Color32) {
         Tab::Shelf => ui::icon_tray,
         Tab::Clipboard => ui::icon_clipboard,
         Tab::Apps => ui::icon_grid,
+        Tab::Agents => ui::icon_agent,
         Tab::Settings => ui::icon_gear,
     }
 }
@@ -51,6 +52,7 @@ fn tab_name(t: Tab) -> &'static str {
         Tab::Shelf => "Shelf",
         Tab::Clipboard => "Clipboard",
         Tab::Apps => "Apps",
+        Tab::Agents => "Agents",
         Tab::Settings => "Settings",
     }
 }
@@ -67,6 +69,7 @@ fn tab_label(t: Tab) -> &'static str {
         Tab::Shelf => "File shelf",
         Tab::Clipboard => "Clipboard",
         Tab::Apps => "Apps",
+        Tab::Agents => "Claude Code",
         Tab::Settings => "Settings",
     }
 }
@@ -83,18 +86,19 @@ pub(crate) enum Tab {
     Timer,
     Mixer,
     Apps,
+    Agents,
     Settings,
 }
 
-pub(crate) const MAIN_TABS: [Tab; 10] =
-    [Tab::Media, Tab::Mixer, Tab::Clock, Tab::Timer, Tab::Tasks, Tab::Shelf, Tab::Clipboard, Tab::Controls, Tab::Stats, Tab::Apps];
+pub(crate) const MAIN_TABS: [Tab; 11] =
+    [Tab::Media, Tab::Mixer, Tab::Clock, Tab::Timer, Tab::Tasks, Tab::Shelf, Tab::Clipboard, Tab::Agents, Tab::Controls, Tab::Stats, Tab::Apps];
 
 /// The pages in four groups. In the tab bar a group is one unit: closed it is one icon, chosen it opens to show its
 /// pages, and the page you are on shows its name.
 pub(crate) const GROUPS: [(&str, &[Tab]); 4] = [
     ("Media", &[Tab::Media, Tab::Mixer]),
     ("Time", &[Tab::Clock, Tab::Timer, Tab::Tasks]),
-    ("Shelf", &[Tab::Shelf, Tab::Clipboard]),
+    ("Work", &[Tab::Shelf, Tab::Clipboard, Tab::Agents]),
     ("System", &[Tab::Controls, Tab::Stats, Tab::Apps]),
 ];
 
@@ -122,6 +126,7 @@ enum ToastIcon {
     Keyboard,
     Online,
     Offline,
+    Agent,
 }
 
 struct Toast {
@@ -291,6 +296,9 @@ pub(crate) struct Notch {
     /// The outputs to choose from for `router`, read every few seconds.
     pub(crate) route_devices: Vec<(String, String)>,
     weather: weather::Service,
+    /// Claude Code sessions, and the state each had last time so a change can be announced once.
+    agents: agents::Service,
+    agents_seen: std::collections::HashMap<String, agents::Status>,
     /// Wi-Fi and Bluetooth, and the mute state of the microphone and speakers as the controls page last read them.
     radios: radios::Radios,
     controls_at: Instant,
@@ -316,6 +324,7 @@ impl Notch {
         let settings = Settings::load();
         ui::set_accent(settings.accent);
         let weather = weather::Service::spawn(settings.weather, settings.city.clone());
+        let agents = agents::Service::spawn(settings.agents);
         let record = apps::load_record();
         let tray = platform::make_tray(settings.minimal);
         let hotkey = platform::register_hotkey(ctx, settings.spotlight);
@@ -407,6 +416,8 @@ impl Notch {
             router: None,
             route_devices: Vec::new(),
             weather,
+            agents,
+            agents_seen: Default::default(),
             radios: radios::Radios::spawn(),
             controls_at: Instant::now() - Duration::from_secs(5),
             mic_muted: None,
@@ -607,6 +618,9 @@ impl Notch {
         let s = &self.settings;
         if s.always_on_top != before.always_on_top {
             ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if s.always_on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal }));
+        }
+        if s.agents != before.agents {
+            self.agents.set_enabled(s.agents);
         }
         if s.weather != before.weather {
             self.weather.set_enabled(s.weather);
@@ -827,6 +841,24 @@ impl Notch {
             t.until = Instant::now() + Duration::from_secs(8);
         }
         monitor::beep();
+    }
+
+    /// Tells once when a Claude Code session that was working is done or waits for you.
+    fn poll_agents(&mut self) {
+        use agents::Status;
+        let now = self.agents.sessions();
+        let mut news = None;
+        for s in &now {
+            match (self.agents_seen.insert(s.id.clone(), s.status), s.status) {
+                (Some(Status::Working), Status::Done) => news = Some(("Claude is done", s)),
+                (Some(Status::Working), Status::Waiting) => news = Some(("Claude needs you", s)),
+                _ => {}
+            }
+        }
+        self.agents_seen.retain(|id, _| now.iter().any(|s| &s.id == id));
+        if let Some((title, s)) = news {
+            self.show_toast(ToastIcon::Agent, title, shorten(&s.project, 36));
+        }
     }
 
     fn poll_battery(&mut self) {
@@ -1061,6 +1093,7 @@ impl eframe::App for Notch {
         self.poll_system();
         self.poll_reminders();
         self.poll_update(ctx);
+        self.poll_agents();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {

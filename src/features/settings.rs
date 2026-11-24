@@ -27,6 +27,8 @@ pub struct Settings {
     /// Show the temperature and humidity of where you are on the Clock page. It contacts a weather service with your
     /// rounded location, so it can be switched off.
     pub weather: bool,
+    /// Show the Claude Code sessions on this PC (read from its local transcripts) and tell when one is done or needs you.
+    pub agents: bool,
     /// A city to use instead of the Windows location.
     pub city: String,
     /// Apps the user moved to another mixer channel, by lowercase app name.
@@ -61,6 +63,7 @@ impl Default for Settings {
             minimal: false,
             accent: 0,
             weather: true,
+            agents: true,
             city: String::new(),
             channel_overrides: Default::default(),
             route_to: String::new(),

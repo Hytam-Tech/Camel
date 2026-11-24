@@ -47,7 +47,12 @@ impl Notch {
                 ("Spotlight (Alt+Space)", &mut s.spotlight),
                 ("Check for updates", &mut s.auto_update),
             ],
-            1 => vec![("Synced lyrics", &mut s.lyrics), ("Weather", &mut s.weather), ("Clipboard history", &mut s.clipboard_toast)],
+            1 => vec![
+                ("Synced lyrics", &mut s.lyrics),
+                ("Weather", &mut s.weather),
+                ("Clipboard history", &mut s.clipboard_toast),
+                ("Claude Code sessions", &mut s.agents),
+            ],
             _ => vec![
                 ("Privacy indicators", &mut s.privacy_dots),
                 ("Volume HUD", &mut s.volume_hud),

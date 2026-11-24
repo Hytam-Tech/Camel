@@ -57,7 +57,7 @@ task with `schtasks /Delete /TN Camel /F`.
   named beside its icon:
   - **Media**: Now playing, Mixer
   - **Time**: Clock, Timer, Tasks
-  - **Shelf**: Shelf, Clipboard
+  - **Work**: Shelf, Clipboard, Agents
   - **System**: Controls, Stats, Apps
 - **Scroll** over the tab row to step through all the pages.
 - **Scroll sideways** on the media page to skip tracks. **Middle-click** toggles play and pause.
@@ -78,6 +78,7 @@ page has three groups, chosen with the chips at the top:
 | Media and data | Synced lyrics | Fetches lyrics for the current track. |
 |  | Weather | Temperature in the closed notch and the weather card on the Controls page. |
 |  | Clipboard history | Records what you copy. Off means Camel never reads the clipboard. |
+|  | Claude Code sessions | Lists your Claude Code sessions on the Agents page and tells you when one is done or needs you. Reads Claude Code's own transcripts on this PC; see [Privacy and security](#privacy-and-security). |
 | Alerts | Privacy indicators | Shows dots while a microphone or camera is in use. |
 |  | Volume HUD | Shows a bar when the master volume or mute changes. |
 |  | Caps Lock and language | Shows a notice when Caps Lock or the keyboard language changes. |
@@ -89,6 +90,7 @@ page has three groups, chosen with the chips at the top:
 |---|---|
 | **Now playing** | Title, artist, album art, seek bar and transport controls for any app that uses Windows media controls (Spotify, browsers, players), with synced lyrics from [lrclib.net](https://lrclib.net) in a scrolling, Spotify-style view. |
 | **Shelf** | Drag files onto the notch to park them, click to open, right-click to remove. |
+| **Agents** | The Claude Code sessions of the last two hours: project, title, and whether each is working, needs you or is done. A toast tells you when a working session finishes or stops to ask. The state is a guess from the last transcript entry, so a long-running tool can show as "Needs you". |
 | **Clipboard history** | The last eight things you copied, text and pictures. Click to copy again, right-click to remove, hover to pin. Kept in memory only. |
 | **Clock** | Time, date and the whole month, with today marked. It follows the Windows 12 or 24-hour setting. The notch grows by 14 px in months that need six rows. |
 | **Focus timer** | A countdown with a progress ring and a length you set yourself, from 1 second to 3 hours. The time left shows in the closed pill, with a ring beside it. Optional rounds run focus and breaks on their own. |
@@ -225,6 +227,8 @@ uses. Camel remembers a finished uninstall in `%APPDATA%\Camel\uninstall.json` u
 closing Camel does not lose the list and a failed clean up can be retried. Files that Windows will not release are deleted
 for good at the next restart only after a second **Clean up** click. Uninstallers of per-user programs start without
 administrator rights.
+
+**Claude Code sessions.** The Agents page reads the end of the newest `.jsonl` files under `%USERPROFILE%.claudeprojects` (the transcripts Claude Code writes) to see the project folder, the title and the last message type. It does not store or send their content, and installs nothing into Claude Code. Turn **Claude Code sessions** off and Camel stops reading them.
 
 **Crashes.** If Camel crashes, the reason is appended to `%APPDATA%\Camel\crash.log`. Nothing is sent anywhere.
 
