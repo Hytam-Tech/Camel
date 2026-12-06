@@ -175,7 +175,7 @@ impl Notch {
             let color = fade(Color32::from_gray(shade), alpha);
             let galley = crate::widgets::wrap_centered(&p, text, bold(SIZE), color, width);
             // a wrapped line is centred in the column, a single line stays on the left edge like the rest
-            let x = if galley.rows.len() > 1 { x0 + width / 2.0 - galley.rect.center().x } else { x0 };
+            let x = if galley.line_count() > 1 { x0 + width / 2.0 - galley.rect.center().x } else { x0 };
             clip.galley(pos2(x, y - galley.size().y / 2.0), galley, color);
         }
 

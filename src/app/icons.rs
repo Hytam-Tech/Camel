@@ -1,6 +1,6 @@
 //! Drawing helpers: vector icons and small widgets. All colours arrive pre-faded by the caller.
 
-use eframe::egui::{self, Color32, FontFamily, FontId, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use crate::gui::{self as egui, Color32, FontFamily, FontId, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
 // macOS dark system palette. GRAY / DIM are secondary / tertiary label.
 pub const GRAY: Color32 = Color32::from_gray(152);
@@ -124,16 +124,9 @@ pub fn icon_fit(container_h: f32) -> f32 {
 /// Runs `draw` and scales whatever it painted by `s` about `c`: positions, radii and stroke widths together, so the
 /// icons keep their shape at any size without carrying a scale parameter.
 pub fn scaled(p: &Painter, c: Pos2, s: f32, draw: impl FnOnce()) {
-    let start = p.add(Shape::Noop).0;
+    let start = p.len();
     draw();
-    let end = p.add(Shape::Noop).0;
-    let t = egui::emath::TSTransform::new(c.to_vec2() * (1.0 - s), s);
-    p.ctx().graphics_mut(|g| {
-        let list = g.entry(p.layer_id());
-        for i in start..end {
-            list.mutate_shape(egui::layers::ShapeIdx(i), |cs| cs.shape.transform(t));
-        }
-    });
+    p.transform_since(start, egui::emath::TSTransform::new(c.to_vec2() * (1.0 - s), s));
 }
 
 pub fn icon_play(p: &Painter, c: Pos2, col: Color32) {

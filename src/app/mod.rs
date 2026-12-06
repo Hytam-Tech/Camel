@@ -255,8 +255,6 @@ pub(crate) struct Notch {
     prev_charging: Option<bool>,
     low_warned: bool,
     spot: Spot,
-    /// The CJK fonts are loaded; they are only wanted once a Japanese, Korean or Chinese track shows up.
-    cjk_fonts: bool,
     /// Real shell-icon textures for Spotlight rows, by file path. `None` = extraction failed (don't retry).
     spot_icons: std::collections::HashMap<PathBuf, Option<egui::TextureHandle>>,
     /// Paths already sent to the icon worker, and the channel its answers come back on.
@@ -341,7 +339,7 @@ impl Notch {
         let plugins = plugins::Service::spawn(settings.plugins);
         let record = apps::load_record();
         let tray = platform::make_tray(settings.minimal);
-        let hotkey = platform::register_hotkey(ctx, settings.spotlight);
+        let hotkey = platform::register_hotkey(settings.spotlight);
         let (icon_tx, icon_rx) = std::sync::mpsc::channel();
         Self {
             media: media::spawn(settings.lyrics),
@@ -394,7 +392,6 @@ impl Notch {
             prev_charging: None,
             low_warned: false,
             spot: Spot::default(),
-            cjk_fonts: false,
             spot_icons: std::collections::HashMap::new(),
             spot_icons_asked: std::collections::HashSet::new(),
             spot_icon_tx: icon_tx,
@@ -675,7 +672,7 @@ impl Notch {
             if let Some((mgr, hk)) = &self.hotkey {
                 let _ = if s.spotlight { mgr.register(*hk) } else { mgr.unregister(*hk) };
             } else if s.spotlight {
-                self.hotkey = platform::register_hotkey(ctx, true);
+                self.hotkey = platform::register_hotkey(true);
             }
         }
         s.save();
@@ -1161,13 +1158,9 @@ impl Notch {
     }
 }
 
-impl eframe::App for Notch {
-    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        [0.0; 4]
-    }
-
+impl crate::gui::window::App for Notch {
     /// Runs while the window is hidden too, unlike `ui`.
-    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context) {
         ctx.request_repaint_after(Duration::from_millis(250));
         self.poll_window(ctx);
         self.poll_hotkey(ctx);
@@ -1186,22 +1179,13 @@ impl eframe::App for Notch {
         self.poll_ocr();
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32();
         self.last_frame = now;
         let m = self.media.state();
         self.sync_art(&ctx, &m.art);
-        // Japanese, Korean or Chinese in the track or its lyrics: load the Windows fonts for them, once
-        if !self.cjk_fonts
-            && (widgets::needs_cjk(&m.title)
-                || widgets::needs_cjk(&m.artist)
-                || m.lyrics.as_deref().is_some_and(|l| l.iter().any(|(_, t)| widgets::needs_cjk(t))))
-        {
-            self.cjk_fonts = true;
-            platform::setup_fonts(&ctx, true);
-        }
         self.note_player(&m.source);
         if self.toast.as_ref().is_some_and(|t| t.until < now) {
             self.toast = None;
@@ -1296,7 +1280,7 @@ impl eframe::App for Notch {
             monitor::trim_memory();
         }
 
-        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+        'panel: {
             // the shape springs around the window centre; content keeps its final layout and is clipped to the shape
             let win_rect = ui.max_rect();
             let (w, h) = (self.w.x.max(40.0), self.h.x.max(20.0));
@@ -1324,7 +1308,7 @@ impl eframe::App for Notch {
             }
             let a = self.mode_alpha();
             if a == 0.0 {
-                return;
+                break 'panel;
             }
             match mode {
                 Mode::Compact => self.draw_compact(ui, rect, &m, a),
@@ -1332,6 +1316,6 @@ impl eframe::App for Notch {
                 Mode::Open => self.draw_open(ui, rect, &m, a),
                 Mode::Spot => self.draw_spotlight(ui, rect, a),
             }
-        });
+        }
     }
 }

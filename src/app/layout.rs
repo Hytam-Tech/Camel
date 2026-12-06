@@ -1,7 +1,7 @@
 //! Every size and spacing in the UI, in egui points (1 point = 1 px at 100% display scale; egui scales for the rest).
 //! Change sizes here, not in the pages. The tests at the bottom fail when a page would no longer fit its height.
 
-use eframe::egui::{Vec2, vec2};
+use crate::gui::{Vec2, vec2};
 
 pub(crate) const PILL_W: f32 = 196.0;
 pub(crate) const PILL_H: f32 = 34.0;

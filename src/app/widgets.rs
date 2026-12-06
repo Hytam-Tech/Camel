@@ -5,7 +5,7 @@ use crate::prelude::*;
 
 /// Baseline of a single-line galley, measured from its top edge.
 pub(crate) fn baseline(g: &egui::Galley) -> f32 {
-    g.rows.first().and_then(|r| r.row.glyphs.first().map(|gl| r.pos.y + gl.pos.y)).unwrap_or(g.size().y * 0.8)
+    g.baseline()
 }
 
 /// True while the pointer is over `rect`, even when a child widget sits on top of it.
@@ -65,7 +65,7 @@ pub(crate) fn fit_bold(p: &egui::Painter, text: &str, size: f32, room: f32, colo
 /// Paint it with its `rect` centre on the wanted centre: a centred galley's rows start at a different x than a left one.
 pub(crate) fn wrap_centered(p: &egui::Painter, text: String, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
     let plain = p.layout(text.clone(), font.clone(), color, width);
-    if plain.rows.len() < 2 {
+    if plain.line_count() < 2 {
         return plain;
     }
     let mut job = egui::text::LayoutJob::simple(text, font, color, width);

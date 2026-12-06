@@ -108,7 +108,7 @@ impl Notch {
                 p.rect_filled(row, 9.0, fade(if armed { RED } else { accent_color() }, a));
             }
             let ic = Rect::from_center_size(pos2(row.left() + 22.0, row.center().y), Vec2::splat(24.0));
-            let real = self.spot_icons.get(&h.path).and_then(|o| o.as_ref()).map(|t| t.id());
+            let real = self.spot_icons.get(&h.path).and_then(|o| o.as_ref());
             if let Some(tex) = real {
                 // The icon carries its own shape and transparency, so draw it as-is instead of a coloured tile.
                 p.image(tex, ic, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), fade(Color32::WHITE, a));
