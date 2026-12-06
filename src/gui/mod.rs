@@ -81,10 +81,11 @@ pub enum CursorIcon {
     Default,
     PointingHand,
     Text,
-    ResizeVertical,
     None,
 }
 
+/// Primary and Secondary are never asked for by name, but `button_clicked` answers for all three.
+#[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PointerButton {
     Primary,
@@ -95,7 +96,6 @@ pub enum PointerButton {
 /// What happened to one widget this frame.
 pub struct Response {
     pub id: Id,
-    pub rect: Rect,
     ctx: Context,
     hovered: bool,
     clicked: bool,
@@ -325,10 +325,6 @@ impl InputState {
         self.viewport
     }
 
-    pub fn clip_rect(&self) -> Rect {
-        self.screen
-    }
-
     pub fn key_pressed(&self, key: Key) -> bool {
         self.presses.iter().enumerate().any(|(i, p)| p.key == Some(key) && !self.consumed.contains(&i))
     }
@@ -514,7 +510,6 @@ pub struct TextureOptions;
 
 impl TextureOptions {
     pub const LINEAR: Self = Self;
-    pub const NEAREST: Self = Self;
 }
 
 /// RGBA pixels on their way to the renderer.
@@ -635,10 +630,6 @@ impl Ui {
         Id::new("camel")
     }
 
-    pub fn id(&self) -> Id {
-        self.scope_id()
-    }
-
     pub fn interact(&mut self, rect: Rect, id: Id, sense: Sense) -> Response {
         let input = self.ctx.0.input.borrow();
         let inside = |p: Option<Pos2>| p.filter(|p| rect.contains(*p) && self.painter.clip_rect().contains(*p));
@@ -650,7 +641,6 @@ impl Ui {
         let dragging = sense.drag && input.pointer.down && owns_press;
         let r = Response {
             id,
-            rect,
             ctx: self.ctx.clone(),
             hovered,
             clicked: sense.click && hovered && input.pointer.primary_clicked,

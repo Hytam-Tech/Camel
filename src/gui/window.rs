@@ -59,6 +59,7 @@ struct Root {
     ctx: Context,
     pending: Rc<RefCell<Pending>>,
     focus: FocusHandle,
+    focused: bool,
 }
 
 impl Focusable for Root {
@@ -70,7 +71,11 @@ impl Focusable for Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, _cx: &mut GpuiCx<Self>) -> impl IntoElement {
         let (app, ctx, pending) = (self.app.clone(), self.ctx.clone(), self.pending.clone());
-        window.focus(&self.focus);
+        // Taking focus is a state change, so asking for it on every render would notify this view forever.
+        if !self.focused {
+            self.focused = true;
+            window.focus(&self.focus);
+        }
 
         let press = pending.clone();
         let release = pending.clone();
@@ -135,7 +140,7 @@ impl Render for Root {
                 p.dropped.extend(paths.paths().iter().cloned());
                 window.refresh();
             })
-            .child(canvas(|_, _, _| (), move |bounds, _, window, cx| frame(bounds, &app, &ctx, &pending, window, cx)))
+            .child(canvas(|_, _, _| (), move |bounds, _, window, cx| frame(bounds, &app, &ctx, &pending, window, cx)).size_full())
     }
 }
 
@@ -152,7 +157,7 @@ fn frame(bounds: Bounds<gpui::Pixels>, app: &Rc<RefCell<Box<dyn App>>>, ctx: &Co
     });
 
     // ---- input. `down`, `press_origin` and `files_over` carry across frames; everything else fires once.
-    let mouse = point(window.mouse_position());
+    let mouse = pointer_in_window(window).unwrap_or_else(|| point(window.mouse_position()));
     let (clicks, scroll, presses, dropped, down, press_origin, files_over) = {
         let mut p = pending.borrow_mut();
         let clicks = (p.primary_clicked, p.secondary_clicked, p.middle_clicked, p.released);
@@ -199,6 +204,9 @@ fn frame(bounds: Bounds<gpui::Pixels>, app: &Rc<RefCell<Box<dyn App>>>, ctx: &Co
     // ---- what the frame asked the window for
     apply_commands(ctx, monitor, window, cx);
     WAKE_MS.store((ctx.0.wake.get().as_millis() as u64).min(MAX_SLEEP), Ordering::Relaxed);
+    // Keeps the loop turning: GPUI rebuilds the whole scene every frame, so a frame cannot be skipped without
+    // erasing the window, and this is GPUI's own mechanism for drawing continuously.
+    window.request_animation_frame();
 }
 
 /// The hover text two pages ask for, drawn last so it sits over the page.
@@ -252,6 +260,10 @@ fn hwnd(window: &Window) -> HWND {
 }
 
 /// Moves and resizes in one call: two would let the window tear between the move and the resize mid-animation.
+///
+/// GPUI adds a few pixels of its own to whatever height is asked for (a border offset it measured while the window
+/// still had a frame). That is left alone: the body is drawn hanging from the top of the client area and the strip
+/// below it is transparent, and a second corrective `SetWindowPos` stops GPUI painting at all.
 fn platform_place(hwnd: HWND, at: Option<Pos2>, size: Option<Vec2>, scale: f32) {
     use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos};
     if hwnd.is_invalid() {
@@ -277,6 +289,37 @@ fn platform_show(hwnd: HWND, show: bool) {
     if !hwnd.is_invalid() {
         unsafe {
             let _ = ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+    }
+}
+
+/// Where the pointer is inside the window, in logical pixels.
+///
+/// GPUI's own `mouse_position` is window-relative but only updated from mouse events, so it goes stale the moment
+/// the notch resizes or recentres under a pointer that is not moving: the next frame then reads the pointer as being
+/// somewhere it is not, the notch decides it is no longer hovered, and it shuts and reopens in a loop. Asking
+/// Windows for the screen position and subtracting the window's current origin is always right.
+fn pointer_in_window(window: &Window) -> Option<Pos2> {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
+    let hwnd = hwnd(window);
+    if hwnd.is_invalid() {
+        return None;
+    }
+    let (mut p, mut r) = (POINT::default(), RECT::default());
+    unsafe {
+        GetCursorPos(&mut p).ok()?;
+        GetWindowRect(hwnd, &mut r).ok()?;
+    }
+    let scale = window.scale_factor().max(0.01);
+    Some(pos2((p.x - r.left) as f32 / scale, (p.y - r.top) as f32 / scale))
+}
+
+fn platform_title(hwnd: HWND, title: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::SetWindowTextW;
+    if !hwnd.is_invalid() {
+        unsafe {
+            let _ = SetWindowTextW(hwnd, &windows::core::HSTRING::from(title));
         }
     }
 }
@@ -327,32 +370,23 @@ pub(crate) fn run(title: &'static str, start: Vec2, always_on_top: bool, build: 
         let ctx = Context::new();
         let handle = cx.open_window(options, |window, cx| {
             ctx.set_fonts(Rc::new(Fonts::new(window.text_system().clone(), regular, bold)));
-            if !always_on_top {
-                platform_level(hwnd(window), false);
-            }
+            // GPUI's PopUp is a tool window but not a topmost one, so the z-band is set here either way
+            platform_level(hwnd(window), always_on_top);
             crate::platform::strip_window_frame(hwnd(window).0 as isize);
+            // GPUI's `show` does not put a PopUp on screen on Windows, and a hidden window is never painted
+            platform_show(hwnd(window), true);
+            // `monitor::keep_on_top` finds the window by this title; GPUI leaves a PopUp's text empty
+            platform_title(hwnd(window), title);
             let ctx2 = ctx.clone();
             cx.new(|cx| Root {
                 app: Rc::new(RefCell::new(build(&ctx2))),
                 ctx: ctx2,
                 pending: Rc::new(RefCell::new(Pending::default())),
                 focus: cx.focus_handle(),
+                focused: false,
             })
         });
-        let Ok(handle) = handle else { return };
-        // The app says how long it may sleep; a tick wakes it for the clock, the equalizer, the springs and the
-        // global hotkey. Capped, so Alt+Space is never more than one short sleep away.
-        cx.spawn(async move |cx| {
-            loop {
-                let wait = Duration::from_millis(WAKE_MS.load(Ordering::Relaxed).clamp(1, MAX_SLEEP));
-                cx.background_executor().timer(wait).await;
-                if handle.update(cx, |_, window, _| window.refresh()).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-        let _ = title;
+        let _ = handle;
     });
 }
 

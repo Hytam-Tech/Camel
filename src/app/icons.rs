@@ -493,17 +493,7 @@ pub fn dashed_rrect(p: &Painter, r: Rect, rad: f32, stroke: Stroke) {
 
 /// Soft radial glow, fading to transparent at `r`.
 pub fn glow(p: &Painter, c: Pos2, r: f32, col: Color32) {
-    const N: u32 = 28;
-    let mut m = Mesh::default();
-    m.colored_vertex(c, col);
-    for i in 0..=N {
-        let a = i as f32 * std::f32::consts::TAU / N as f32;
-        m.colored_vertex(c + vec2(a.cos(), a.sin()) * r, Color32::TRANSPARENT);
-    }
-    for i in 1..=N {
-        m.add_triangle(0, i, i + 1);
-    }
-    p.add(Shape::mesh(m));
+    crate::gui::paint::glow_rings(p, c, r, col);
 }
 
 /// A thin progress ring: a faint track with `frac` of it drawn from the top, clockwise.

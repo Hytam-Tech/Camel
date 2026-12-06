@@ -45,9 +45,6 @@ impl Stroke {
         Self { width, color: color.into() }
     }
 
-    fn is_empty(&self) -> bool {
-        self.width <= 0.0 || self.color.a() == 0
-    }
 }
 
 /// Which side of the rectangle's edge the stroke sits on.
@@ -55,7 +52,6 @@ impl Stroke {
 pub enum StrokeKind {
     Inside,
     Middle,
-    Outside,
 }
 
 /// A triangle soup with a colour per vertex, for the shapes a rounded rectangle cannot make: the notch's flared ears
@@ -78,7 +74,6 @@ impl Mesh {
 
 #[derive(Clone)]
 pub enum Shape {
-    Noop,
     Rect { rect: Rect, radius: Radius, fill: Color32, stroke: Stroke, kind: StrokeKind },
     Circle { center: Pos2, radius: f32, fill: Color32, stroke: Stroke },
     /// A filled and/or stroked polygon. `closed` also closes the stroke back to the first point.
@@ -133,7 +128,6 @@ impl Shape {
     fn transform(&mut self, t: TSTransform) {
         let p = |q: Pos2| t * q;
         match self {
-            Self::Noop => {}
             Self::Rect { rect, radius, stroke, .. } => {
                 *rect = Rect::from_min_max(p(rect.min), p(rect.max));
                 radius.0 *= t.scaling;
@@ -163,10 +157,6 @@ impl From<Mesh> for Shape {
         Self::Mesh(m)
     }
 }
-
-/// Where a shape landed in the display list, so `ui::scaled` can go back and rescale a run of them.
-#[derive(Clone, Copy)]
-pub struct ShapeIdx(pub usize);
 
 pub(crate) struct Entry {
     pub(crate) clip: Rect,
@@ -202,10 +192,8 @@ impl Painter {
         self.clip = rect;
     }
 
-    pub fn add(&self, shape: impl Into<Shape>) -> ShapeIdx {
-        let mut list = self.list.borrow_mut();
-        list.push(Entry { clip: self.clip, shape: shape.into() });
-        ShapeIdx(list.len() - 1)
+    pub fn add(&self, shape: impl Into<Shape>) {
+        self.list.borrow_mut().push(Entry { clip: self.clip, shape: shape.into() });
     }
 
     pub fn extend(&self, shapes: impl IntoIterator<Item = Shape>) {
@@ -323,11 +311,11 @@ pub(crate) fn stroke_polyline(points: &[Pos2], closed: bool, width: f32, out: &m
         let off = vec2(-d.y, d.x) / len * half;
         out(Shape::Poly { points: vec![a + off, b + off, b - off, a - off], fill: Color32::WHITE, stroke, closed: true });
     }
-    // joints (and the two caps on an open path) keep the ribbon from showing notches where the direction changes
-    let joints = if closed { 0..n } else { 0..n };
+    // Joints, and on an open path the two caps, keep the ribbon from showing notches where the direction changes.
+    // Below about a pixel the discs are smaller than the ribbon and only cost draw calls.
     if width > 1.2 {
-        for i in joints {
-            out(Shape::Circle { center: points[i], radius: half, fill: Color32::WHITE, stroke });
+        for p in points {
+            out(Shape::Circle { center: *p, radius: half, fill: Color32::WHITE, stroke });
         }
     }
 }
@@ -340,13 +328,15 @@ mod tests {
     fn a_dashed_line_keeps_its_rhythm_across_corners() {
         let pts = [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0)];
         let dashes = Shape::dashed_line(&pts, Stroke::new(1.0, Color32::WHITE), 6.0, 5.0);
-        // 20 px of path at an 11 px period: dashes at 0, 11 and (just) 22 -> two full dashes and a tail
-        assert_eq!(dashes.len(), 3);
-        let first = match &dashes[0] {
+        // 20 px of path at an 11 px period: dashes start at 0 and 11, and the second one carries on past the corner
+        assert_eq!(dashes.len(), 2);
+        let ends = |s: &Shape| match s {
             Shape::Poly { points, .. } => (points[0], points[1]),
             _ => panic!("not a line"),
         };
-        assert_eq!(first, (pos2(0.0, 0.0), pos2(6.0, 0.0)));
+        assert_eq!(ends(&dashes[0]), (pos2(0.0, 0.0), pos2(6.0, 0.0)));
+        // 1 px into the second segment is 11 px along the path, so the rhythm did not restart at the corner
+        assert_eq!(ends(&dashes[1]), (pos2(10.0, 1.0), pos2(10.0, 7.0)));
     }
 
     #[test]

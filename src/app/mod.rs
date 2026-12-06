@@ -330,7 +330,7 @@ pub(crate) struct Notch {
 }
 
 impl Notch {
-    pub(crate) fn new(ctx: &egui::Context) -> Self {
+    pub(crate) fn new() -> Self {
         let settings = Settings::load();
         ui::set_accent(settings.accent);
         let weather = weather::Service::spawn(settings.weather, settings.city.clone());

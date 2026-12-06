@@ -35,5 +35,5 @@ fn main() {
     platform::ensure_admin();
     update::cleanup();
     let settings = Settings::load();
-    gui::window::run("Camel", vec2(PILL_W, PILL_H), settings.always_on_top, |ctx| Box::new(Notch::new(ctx)));
+    gui::window::run("Camel", vec2(PILL_W, PILL_H), settings.always_on_top, |_| Box::new(Notch::new()));
 }

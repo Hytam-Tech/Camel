@@ -9,7 +9,6 @@ use std::sync::Arc;
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum FontFamily {
     Proportional,
-    Monospace,
     Name(Arc<str>),
 }
 
@@ -42,7 +41,6 @@ impl Fonts {
         let (family, weight) = match &id.family {
             // `bold` is the name the pages ask for; it is the semibold cut, not a synthesised bold
             FontFamily::Name(n) if &**n == "bold" => (self.bold.clone(), FontWeight::SEMIBOLD),
-            FontFamily::Monospace => (SharedString::new_static("Consolas"), FontWeight::NORMAL),
             _ => (self.regular.clone(), FontWeight::NORMAL),
         };
         Font { family, features: Default::default(), fallbacks: None, weight, style: Default::default() }
@@ -70,7 +68,6 @@ impl Fonts {
             line_height: h,
             ascent: f32::from(line.ascent),
             align: TextAlign::Left,
-            color,
             shaped: Shaped::One(line),
         })
     }
@@ -93,7 +90,6 @@ impl Fonts {
             line_height: lh,
             ascent: f32::from(line.ascent()),
             align,
-            color,
             shaped: Shaped::Wrapped(line),
         })
     }
@@ -128,7 +124,6 @@ pub(crate) struct Galley {
     pub(crate) line_height: f32,
     pub(crate) ascent: f32,
     pub(crate) align: TextAlign,
-    pub(crate) color: Color32,
     pub(crate) shaped: Shaped,
 }
 

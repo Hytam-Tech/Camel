@@ -27,7 +27,6 @@ pub(crate) fn paint(list: Vec<Entry>, window: &mut Window, cx: &mut App) {
 
 fn shape_into(shape: Shape, window: &mut Window, cx: &mut App) {
     match shape {
-        Shape::Noop => {}
         Shape::Rect { rect, radius, fill, stroke, kind } => {
             if fill.a() > 0 {
                 window.paint_quad(quad(bounds(rect), px(radius.0), hsla(fill), px(0.0), hsla(Color32::TRANSPARENT), BorderStyle::Solid));
@@ -38,7 +37,6 @@ fn shape_into(shape: Shape, window: &mut Window, cx: &mut App) {
                 let grown = match kind {
                     StrokeKind::Inside => rect,
                     StrokeKind::Middle => rect.expand(stroke.width / 2.0),
-                    StrokeKind::Outside => rect.expand(stroke.width),
                 };
                 let r = Radius(radius.0 + (grown.width() - rect.width()) / 2.0);
                 window.paint_quad(quad(bounds(grown), px(r.0), hsla(Color32::TRANSPARENT), px(stroke.width), hsla(stroke.color), BorderStyle::Solid));
@@ -49,10 +47,8 @@ fn shape_into(shape: Shape, window: &mut Window, cx: &mut App) {
             shape_into(Shape::Rect { rect: r, radius: Radius(radius), fill, stroke, kind: StrokeKind::Middle }, window, cx);
         }
         Shape::Poly { points, fill, stroke, closed } => {
-            if fill.a() > 0 && points.len() >= 3 {
-                if let Some(path) = fan(&points) {
-                    window.paint_path(path, hsla(fill));
-                }
+            if fill.a() > 0 && points.len() >= 3 && let Some(path) = fan(&points) {
+                window.paint_path(path, hsla(fill));
             }
             if !is_blank(stroke) {
                 let mut ribbon = Vec::new();

@@ -108,12 +108,6 @@ pub(crate) fn clean_text(s: &str) -> String {
         .collect()
 }
 
-/// Kana, Han ideographs or Hangul: text the bundled Latin fonts cannot draw.
-pub(crate) fn needs_cjk(s: &str) -> bool {
-    s.chars()
-        .any(|c| matches!(c, '\u{1100}'..='\u{11FF}' | '\u{3040}'..='\u{30FF}' | '\u{3130}'..='\u{318F}' | '\u{3400}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}'))
-}
-
 /// "14:05", or "2:05 PM" on a 12-hour clock.
 pub(crate) fn clock_text(now: &chrono::DateTime<chrono::Local>, h24: bool) -> String {
     now.format(if h24 { "%H:%M" } else { "%-I:%M %p" }).to_string()
@@ -123,12 +117,6 @@ pub(crate) fn clock_text(now: &chrono::DateTime<chrono::Local>, h24: bool) -> St
 mod tests {
     use super::*;
     use chrono::TimeZone;
-
-    #[test]
-    fn spots_cjk_text() {
-        assert!(needs_cjk("夜に駆ける") && needs_cjk("사랑해") && needs_cjk("你好"));
-        assert!(!needs_cjk("Blinding Lights ♪ café"));
-    }
 
     #[test]
     fn invisible_emoji_parts_are_dropped_and_visible_text_is_kept() {
