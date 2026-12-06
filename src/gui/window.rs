@@ -144,9 +144,17 @@ fn point(p: gpui::Point<gpui::Pixels>) -> Pos2 {
     pos2(f32::from(p.x), f32::from(p.y))
 }
 
-fn frame(bounds: Bounds<gpui::Pixels>, app: &Rc<RefCell<Box<dyn App>>>, ctx: &Context, pending: &Rc<RefCell<Pending>>, window: &mut Window, cx: &mut gpui::App) {
+fn frame(
+    bounds: Bounds<gpui::Pixels>,
+    app: &Rc<RefCell<Box<dyn App>>>,
+    ctx: &Context,
+    pending: &Rc<RefCell<Pending>>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
     SCALE.store(window.scale_factor().to_bits(), Ordering::Relaxed);
-    let screen = Rect::from_min_size(pos2(f32::from(bounds.origin.x), f32::from(bounds.origin.y)), vec2(f32::from(bounds.size.width), f32::from(bounds.size.height)));
+    let screen =
+        Rect::from_min_size(pos2(f32::from(bounds.origin.x), f32::from(bounds.origin.y)), vec2(f32::from(bounds.size.width), f32::from(bounds.size.height)));
     let monitor = window.display(cx).map(|d| {
         let b = d.bounds();
         vec2(f32::from(b.size.width), f32::from(b.size.height))
@@ -338,10 +346,7 @@ pub(crate) fn run(title: &'static str, start: Vec2, always_on_top: bool, build: 
     Application::new().run(move |cx: &mut gpui::App| {
         let (regular, bold) = install_fonts(cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: gpui::point(px(0.0), px(0.0)),
-                size: size(px(start.x), px(start.y)),
-            })),
+            window_bounds: Some(WindowBounds::Windowed(Bounds { origin: gpui::point(px(0.0), px(0.0)), size: size(px(start.x), px(start.y)) })),
             titlebar: None,
             focus: false,
             show: true,

@@ -44,7 +44,6 @@ impl Stroke {
     pub fn new(width: f32, color: impl Into<Color32>) -> Self {
         Self { width, color: color.into() }
     }
-
 }
 
 /// Which side of the rectangle's edge the stroke sits on.
@@ -74,13 +73,37 @@ impl Mesh {
 
 #[derive(Clone)]
 pub enum Shape {
-    Rect { rect: Rect, radius: Radius, fill: Color32, stroke: Stroke, kind: StrokeKind },
-    Circle { center: Pos2, radius: f32, fill: Color32, stroke: Stroke },
+    Rect {
+        rect: Rect,
+        radius: Radius,
+        fill: Color32,
+        stroke: Stroke,
+        kind: StrokeKind,
+    },
+    Circle {
+        center: Pos2,
+        radius: f32,
+        fill: Color32,
+        stroke: Stroke,
+    },
     /// A filled and/or stroked polygon. `closed` also closes the stroke back to the first point.
-    Poly { points: Vec<Pos2>, fill: Color32, stroke: Stroke, closed: bool },
-    Text { pos: Pos2, galley: Arc<Galley> },
+    Poly {
+        points: Vec<Pos2>,
+        fill: Color32,
+        stroke: Stroke,
+        closed: bool,
+    },
+    Text {
+        pos: Pos2,
+        galley: Arc<Galley>,
+    },
     Mesh(Mesh),
-    Image { rect: Rect, radius: Radius, tex: super::TextureHandle, tint: Color32 },
+    Image {
+        rect: Rect,
+        radius: Radius,
+        tex: super::TextureHandle,
+        tint: Color32,
+    },
 }
 
 impl Shape {

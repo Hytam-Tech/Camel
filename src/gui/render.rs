@@ -47,7 +47,10 @@ fn shape_into(shape: Shape, window: &mut Window, cx: &mut App) {
             shape_into(Shape::Rect { rect: r, radius: Radius(radius), fill, stroke, kind: StrokeKind::Middle }, window, cx);
         }
         Shape::Poly { points, fill, stroke, closed } => {
-            if fill.a() > 0 && points.len() >= 3 && let Some(path) = fan(&points) {
+            if fill.a() > 0
+                && points.len() >= 3
+                && let Some(path) = fan(&points)
+            {
                 window.paint_path(path, hsla(fill));
             }
             if !is_blank(stroke) {

@@ -25,7 +25,14 @@ pub struct TextEdit<'a> {
 
 impl<'a> TextEdit<'a> {
     pub fn singleline(text: &'a mut String) -> Self {
-        Self { text, font: FontId::new(12.0, super::FontFamily::Proportional), color: Color32::WHITE, hint: None, align: Align2::LEFT_CENTER, desired_width: f32::INFINITY }
+        Self {
+            text,
+            font: FontId::new(12.0, super::FontFamily::Proportional),
+            color: Color32::WHITE,
+            hint: None,
+            align: Align2::LEFT_CENTER,
+            desired_width: f32::INFINITY,
+        }
     }
 
     pub fn font(mut self, font: FontId) -> Self {

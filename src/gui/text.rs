@@ -47,14 +47,7 @@ impl Fonts {
     }
 
     fn run(&self, id: &FontId, len: usize, color: Color32) -> TextRun {
-        TextRun {
-            len,
-            font: self.font(id),
-            color: hsla(color),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        }
+        TextRun { len, font: self.font(id), color: hsla(color), background_color: None, underline: None, strikethrough: None }
     }
 
     /// One line, never wrapped. Newlines would panic GPUI's shaper, so they are turned into spaces.
@@ -77,10 +70,7 @@ impl Fonts {
         let text = one_line(text);
         let run = self.run(&id, text.len(), color);
         let lh = line_height(id.size);
-        let lines = self
-            .text
-            .shape_text(SharedString::from(text.clone()), px(id.size), &[run], Some(px(width)), None)
-            .unwrap_or_default();
+        let lines = self.text.shape_text(SharedString::from(text.clone()), px(id.size), &[run], Some(px(width)), None).unwrap_or_default();
         let Some(line) = lines.into_iter().next() else {
             return self.layout_no_wrap(text, id, color);
         };

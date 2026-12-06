@@ -331,12 +331,7 @@ impl InputState {
 
     /// True once for a press of `key` with exactly `modifiers`, and hides it from everything after.
     pub fn consume_key(&mut self, modifiers: Modifiers, key: Key) -> bool {
-        let found = self
-            .presses
-            .iter()
-            .enumerate()
-            .find(|(i, p)| p.key == Some(key) && p.modifiers == modifiers && !self.consumed.contains(i))
-            .map(|(i, _)| i);
+        let found = self.presses.iter().enumerate().find(|(i, p)| p.key == Some(key) && p.modifiers == modifiers && !self.consumed.contains(i)).map(|(i, _)| i);
         if let Some(i) = found {
             self.consumed.push(i);
         }
