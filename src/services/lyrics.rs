@@ -149,7 +149,7 @@ fn agent() -> ureq::Agent {
 }
 
 fn user_agent() -> String {
-    format!("Camel/{} (https://github.com/aw4e/Camel)", crate::update::VERSION)
+    format!("Camel/{} (https://github.com/Hytam-Tech/Camel)", crate::update::VERSION)
 }
 
 /// Ok(None) when the server answered and has nothing; Err when it could not be reached, so the caller may retry.

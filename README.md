@@ -8,8 +8,8 @@
 <p align="center"><b>A Mac-style notch bar for Windows.</b></p>
 
 <p align="center">
-  <a href="https://github.com/aw4e/Camel/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/aw4e/Camel?color=0a84ff"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/aw4e/Camel?color=30d158"></a>
+  <a href="https://github.com/Hytam-Tech/Camel/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Hytam-Tech/Camel?color=0a84ff"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/Hytam-Tech/Camel?color=30d158"></a>
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-555">
   <img alt="Rust, edition 2024" src="https://img.shields.io/badge/Rust-2024-ff9f0a">
 </p>
@@ -37,7 +37,7 @@ Spotlight-style launcher.
 
 ## Install
 
-1. Download `camel.exe` from the [latest release](https://github.com/aw4e/Camel/releases/latest) and put it anywhere.
+1. Download `camel.exe` from the [latest release](https://github.com/Hytam-Tech/Camel/releases/latest) and put it anywhere.
 2. Run it. Windows asks for administrator rights once (see [Administrator rights](#administrator-rights)).
 
 Windows 10 or 11 is required. The executable is not code-signed, so SmartScreen may warn on the first run. To check that
@@ -325,7 +325,7 @@ Running elevated has side effects:
 Requires Windows 10 or 11 and Rust 1.95 or newer (`rustup update stable`).
 
 ```powershell
-git clone https://github.com/aw4e/Camel.git
+git clone https://github.com/Hytam-Tech/Camel.git
 cd Camel
 cargo run --release
 ```
@@ -427,13 +427,13 @@ The Settings screen is the densest, so its two groups are the one place where ro
 - Mic and camera dots read the Windows privacy consent store, so they follow what Windows itself reports.
 - Lyrics follow the position the player reports. Some browsers report none at all; Camel then counts the time itself from
   the start of the track, and you click the line you hear to correct it (the seek bar is hidden in that case). Lyrics that
-  are out of sync are tracked in [#2](https://github.com/aw4e/Camel/issues/2).
+  are out of sync are tracked in [#2](https://github.com/Hytam-Tech/Camel/issues/2).
 
 ## Contributing
 
 Bug reports, ideas and pull requests are welcome.
 
-- **Found a bug or want a feature?** Open an [issue](https://github.com/aw4e/Camel/issues). For a bug, say which Windows
+- **Found a bug or want a feature?** Open an [issue](https://github.com/Hytam-Tech/Camel/issues). For a bug, say which Windows
   version and which player or app was involved, and what you expected.
 - **Sending code?** Keep the checks above green, add a test for logic that can be tested without a window, and keep layout
   numbers in `src/app/layout.rs` rather than in the drawing code. One change per pull request keeps review quick.

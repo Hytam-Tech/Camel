@@ -6,7 +6,7 @@ edition = "2024"
 rust-version = "1.95"
 description = "A notch bar for Windows: media, volume, clock, timer, clipboard, apps and a launcher"
 license = "MIT"
-repository = "https://github.com/aw4e/Camel"
+repository = "https://github.com/Hytam-Tech/Camel"
 
 [dependencies]
 arboard = "3.7.0"

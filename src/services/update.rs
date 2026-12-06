@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const REPO: &str = "aw4e/Camel";
+const REPO: &str = "Hytam-Tech/Camel";
 const ASSET: &str = "camel.exe";
 const MAX_DOWNLOAD: u64 = 64 * 1024 * 1024;
 /// Public half of the release signing key (raw 32-byte Ed25519). Rotating the key: put the new public key here, ship
@@ -306,7 +306,7 @@ mod tests {
         )
     }
 
-    const GOOD_URL: &str = "https://github.com/aw4e/Camel/releases/download/v9.0.0/camel.exe";
+    const GOOD_URL: &str = "https://github.com/Hytam-Tech/Camel/releases/download/v9.0.0/camel.exe";
     const HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     #[test]
@@ -340,7 +340,7 @@ mod tests {
     fn refuses_releases_it_cannot_trust() {
         let foreign = api("v9.0.0", "https://evil.example/camel.exe", &format!("\"sha256:{HEX}\""));
         assert!(pick(&foreign, "0.2.0").is_err(), "download from another host");
-        let lookalike = api("v9.0.0", "https://github.com/aw4e/Camel-evil/releases/download/v9/camel.exe", &format!("\"sha256:{HEX}\""));
+        let lookalike = api("v9.0.0", "https://github.com/Hytam-Tech/Camel-evil/releases/download/v9/camel.exe", &format!("\"sha256:{HEX}\""));
         assert!(pick(&lookalike, "0.2.0").is_err(), "download from another repository");
         assert!(pick(&api("v9.0.0", GOOD_URL, "null"), "0.2.0").is_err(), "no checksum anywhere");
         assert!(pick(&api("v9.0.0", GOOD_URL, "\"sha256:xyz\""), "0.2.0").is_err(), "checksum is not hex");
