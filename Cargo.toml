@@ -1,8 +1,8 @@
 [package]
 name = "camel"
-version = "0.4.5"
+version = "0.5.0"
 edition = "2024"
-# egui 0.37 needs 1.95; older compilers fail with confusing errors
+# the UI dependencies need 1.95; older compilers fail with confusing errors
 rust-version = "1.95"
 description = "A notch bar for Windows: media, volume, clock, timer, clipboard, apps and a launcher"
 license = "MIT"

@@ -29,7 +29,7 @@ notch, like the MacBook notch and Dynamic Island. Hover it and it springs open i
 with synced lyrics, per-app volume, clock, focus timer, file shelf, clipboard history, an app manager and a
 Spotlight-style launcher.
 
-- **Small and quiet.** One executable of about 10 MB, written in Rust with [egui](https://github.com/emilk/egui) (glow
+- **Small and quiet.** One executable of about 10 MB, written in Rust with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) (DirectX
   backend). It trims its own memory when idle and hides while a fullscreen game or presentation is running.
 - **Private by default.** Clipboard history stays in memory. The only network requests are lyrics, update checks and
   the weather. Each can be switched off. See [Privacy and security](#privacy-and-security).
