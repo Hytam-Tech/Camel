@@ -270,7 +270,12 @@ fn platform_move(hwnd: HWND, at: Pos2, scale: f32) {
     }
 }
 
+/// Set while the window is hidden. A hidden window is never painted, and `frame` is what turns the app's loop, so
+/// without the timer in `run` a window hidden for a full-screen app would never come back.
+static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn platform_show(hwnd: HWND, show: bool) {
+    HIDDEN.store(!show, Ordering::Relaxed);
     use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
     if !hwnd.is_invalid() {
         unsafe {
@@ -372,8 +377,29 @@ pub(crate) fn run(title: &'static str, start: Vec2, always_on_top: bool, build: 
                 focused: false,
             })
         });
-        if handle.is_err() {
-            cx.quit();
+        match handle {
+            Ok(handle) => {
+                // While hidden no frame runs, so this keeps the app's logic (which decides to show the window again) turning.
+                let _ = handle.update(cx, |_, window, cx| {
+                    cx.spawn_in(window, async move |this, cx| {
+                        loop {
+                            cx.background_executor().timer(Duration::from_millis(250)).await;
+                            if !HIDDEN.load(Ordering::Relaxed) {
+                                continue;
+                            }
+                            let ok = this.update_in(cx, |root, window, cx| {
+                                root.app.borrow_mut().logic(&root.ctx);
+                                apply_commands(&root.ctx, window, cx);
+                            });
+                            if ok.is_err() {
+                                break;
+                            }
+                        }
+                    })
+                    .detach();
+                });
+            }
+            Err(_) => cx.quit(),
         }
     });
 }

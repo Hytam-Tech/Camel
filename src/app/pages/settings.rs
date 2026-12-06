@@ -108,9 +108,9 @@ impl Notch {
             }
         }
         if self.settings_page == 1 {
-            // under the second column's switch: where the sound of all apps is played
+            // under the second column's two switches: where the sound of all apps is played
             let left = o.x + MARGIN + gw + GAP;
-            let row = Rect::from_min_size(pos2(left, o.y + APPS_TOP + ROW), vec2(gw, ROW));
+            let row = Rect::from_min_size(pos2(left, o.y + APPS_TOP + 2.0 * ROW), vec2(gw, ROW));
             p.rect_filled(row, 9.0, fade(fill(15), a));
             p.hline(row.left() + ROW_PAD..=row.right(), row.top(), Stroke::new(1.0, fade(fill(16), a)));
             let resp = hit(ui, "route", row);
