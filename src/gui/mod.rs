@@ -388,8 +388,9 @@ struct CtxInner {
     tooltip: RefCell<Option<(Pos2, String)>>,
     cmds: RefCell<Vec<ViewportCommand>>,
     textures: RefCell<Vec<TextureHandle>>,
-    /// Shortest wake-up any part of the frame asked for; the window's ticker sleeps that long.
-    wake: Cell<Duration>,
+    /// The widget the pointer was over at the end of the last frame, topmost first. Resolving a click against the
+    /// previous frame is how egui let a small button inside a big row win: the inner one registers last.
+    hot: Cell<Option<Id>>,
     edits: RefCell<HashMap<Id, textedit::State>>,
     started: Instant,
 }
@@ -410,7 +411,7 @@ impl Context {
             tooltip: RefCell::new(None),
             cmds: RefCell::new(Vec::new()),
             textures: RefCell::new(Vec::new()),
-            wake: Cell::new(Duration::from_millis(100)),
+            hot: Cell::new(None),
             edits: RefCell::new(HashMap::new()),
             started: Instant::now(),
         }))
@@ -438,13 +439,11 @@ impl Context {
         f(&mut self.0.input.borrow_mut())
     }
 
-    pub fn request_repaint(&self) {
-        self.0.wake.set(Duration::ZERO);
-    }
+    // The window redraws continuously (see `window::frame`), so the pages' pacing requests need nothing done with
+    // them. They are kept because the pages ask for them, and they are where an adaptive driver would hook in.
+    pub fn request_repaint(&self) {}
 
-    pub fn request_repaint_after(&self, after: Duration) {
-        self.0.wake.set(self.0.wake.get().min(after));
-    }
+    pub fn request_repaint_after(&self, _after: Duration) {}
 
     pub fn send_viewport_cmd(&self, cmd: ViewportCommand) {
         self.0.cmds.borrow_mut().push(cmd);
@@ -587,14 +586,14 @@ pub struct Ui {
     painter: Painter,
     ctx: Context,
     max_rect: Rect,
-    /// Rectangles already claimed this frame, newest first: a widget under one of them is covered and does not
-        /// react. This is the little egui gave for free by drawing children after parents.
-    claimed: Vec<Rect>,
+    /// Every widget that asked to interact this frame, in registration order, with the clip it was under. The last
+    /// one containing the pointer is the one that gets the next frame's hover and clicks.
+    seen: Vec<(Id, Rect, Rect)>,
 }
 
 impl Ui {
     pub(crate) fn new(ctx: Context, max_rect: Rect) -> Self {
-        Self { painter: Painter::new(ctx.clone(), max_rect), ctx, max_rect, claimed: Vec::new() }
+        Self { painter: Painter::new(ctx.clone(), max_rect), ctx, max_rect, seen: Vec::new() }
     }
 
     pub fn ctx(&self) -> &Context {
@@ -631,13 +630,14 @@ impl Ui {
     }
 
     pub fn interact(&mut self, rect: Rect, id: Id, sense: Sense) -> Response {
+        let clip = self.painter.clip_rect();
+        self.seen.push((id, rect, clip));
         let input = self.ctx.0.input.borrow();
-        let inside = |p: Option<Pos2>| p.filter(|p| rect.contains(*p) && self.painter.clip_rect().contains(*p));
-        let pos = inside(input.pointer.pos);
-        let covered = pos.is_some_and(|p| self.claimed.iter().any(|r| r.contains(p)));
-        let hovered = pos.is_some() && !covered;
+        // Topmost wins, decided at the end of the previous frame. Doing it live would hand the hit to whichever
+        // widget asked first, which is the row rather than the button inside it.
+        let hovered = self.ctx.0.hot.get() == Some(id) && input.pointer.pos.is_some();
         // a drag belongs to the widget the press started in, even once the pointer has left it
-        let owns_press = input.pointer.press_origin.is_some_and(|p| rect.contains(p));
+        let owns_press = input.pointer.press_origin.is_some_and(|p| rect.contains(p) && clip.contains(p));
         let dragging = sense.drag && input.pointer.down && owns_press;
         let r = Response {
             id,
@@ -651,9 +651,6 @@ impl Ui {
             pointer: if dragging || hovered || (owns_press && input.pointer.released) { input.pointer.latest } else { None },
         };
         drop(input);
-        if sense != Sense::hover() {
-            self.claimed.push(rect);
-        }
         if r.clicked {
             // clicking anything that is not a text field drops the caret, as egui did
             self.ctx.0.focus.set(None);
@@ -667,6 +664,9 @@ impl Ui {
     }
 
     pub(crate) fn finish(self) -> (Vec<paint::Entry>, Context) {
+        let pointer = self.ctx.input(|i| i.pointer.pos);
+        let hot = pointer.and_then(|p| self.seen.iter().rev().find(|(_, r, c)| r.contains(p) && c.contains(p)).map(|(id, ..)| *id));
+        self.ctx.0.hot.set(hot);
         (self.painter.take(), self.ctx)
     }
 }
@@ -683,20 +683,44 @@ mod tests {
         assert_ne!(root.with("seek"), root.with("fader"));
     }
 
+    /// A small button drawn inside a big row registers after it, and must be the one that reacts, or the clipboard's
+    /// pin and the shelf's remove button would be dead.
     #[test]
-    fn a_covered_widget_does_not_react() {
+    fn the_last_widget_over_the_pointer_wins_not_the_first() {
         let ctx = Context::detached();
         ctx.input_mut(|i| {
-            i.pointer.pos = Some(pos2(5.0, 5.0));
-            i.pointer.latest = Some(pos2(5.0, 5.0));
+            i.pointer.pos = Some(pos2(45.0, 5.0));
+            i.pointer.latest = Some(pos2(45.0, 5.0));
             i.pointer.primary_clicked = true;
         });
-        let mut ui = Ui::new(ctx, Rect::from_min_size(Pos2::ZERO, vec2(100.0, 100.0)));
-        let whole = Rect::from_min_size(Pos2::ZERO, vec2(50.0, 50.0));
-        let top = ui.interact(whole, Id::new("top"), Sense::click());
-        let under = ui.interact(whole, Id::new("under"), Sense::click());
-        assert!(top.clicked(), "the first widget to claim the spot gets the click");
-        assert!(!under.clicked() && !under.hovered());
+        let row = Rect::from_min_size(Pos2::ZERO, vec2(50.0, 10.0));
+        let button = Rect::from_min_size(pos2(40.0, 0.0), vec2(10.0, 10.0));
+        // the first frame only records which widgets are where
+        let mut ui = Ui::new(ctx.clone(), Rect::EVERYTHING);
+        ui.interact(row, Id::new("row"), Sense::click());
+        ui.interact(button, Id::new("pin"), Sense::click());
+        ui.finish();
+
+        let mut ui = Ui::new(ctx, Rect::EVERYTHING);
+        let row_resp = ui.interact(row, Id::new("row"), Sense::click());
+        let pin_resp = ui.interact(button, Id::new("pin"), Sense::click());
+        assert!(pin_resp.clicked() && pin_resp.hovered(), "the button inside the row takes the click");
+        assert!(!row_resp.clicked() && !row_resp.hovered(), "the row under it does not");
+    }
+
+    #[test]
+    fn a_widget_outside_its_clip_is_not_hit() {
+        let ctx = Context::detached();
+        ctx.input_mut(|i| i.pointer.pos = Some(pos2(5.0, 5.0)));
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(50.0, 50.0));
+        let mut ui = Ui::new(ctx.clone(), Rect::EVERYTHING);
+        // clipped to a region the pointer is not in
+        ui.set_clip_rect(Rect::from_min_size(pos2(100.0, 100.0), vec2(50.0, 50.0)));
+        ui.interact(rect, Id::new("hidden"), Sense::click());
+        ui.finish();
+        let mut ui = Ui::new(ctx, Rect::EVERYTHING);
+        ui.set_clip_rect(Rect::from_min_size(pos2(100.0, 100.0), vec2(50.0, 50.0)));
+        assert!(!ui.interact(rect, Id::new("hidden"), Sense::click()).hovered());
     }
 
     #[test]

@@ -15,7 +15,7 @@ use gpui::{
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use windows::Win32::Foundation::HWND;
 
@@ -27,10 +27,6 @@ pub(crate) trait App: 'static {
 
 /// The display scale, read once a frame so `Context::pixels_per_point` can stay a plain call.
 static SCALE: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
-/// How long the ticker sleeps before the next frame, in milliseconds.
-static WAKE_MS: AtomicU64 = AtomicU64::new(16);
-/// Never sleep longer than this: a global hotkey is noticed on the next tick, and egui's own idle loop ran at 250 ms.
-const MAX_SLEEP: u64 = 100;
 
 pub(crate) fn scale_factor() -> f32 {
     f32::from_bits(SCALE.load(Ordering::Relaxed))
@@ -192,7 +188,6 @@ fn frame(bounds: Bounds<gpui::Pixels>, app: &Rc<RefCell<Box<dyn App>>>, ctx: &Co
 
     // ---- the frame
     ctx.0.prev_focus.set(ctx.0.focus.get());
-    ctx.0.wake.set(Duration::from_millis(MAX_SLEEP));
     let mut app = app.borrow_mut();
     app.logic(ctx);
     let mut ui = Ui::new(ctx.clone(), screen);
@@ -202,10 +197,9 @@ fn frame(bounds: Bounds<gpui::Pixels>, app: &Rc<RefCell<Box<dyn App>>>, ctx: &Co
     paint_tooltip(ctx, screen, window, cx);
 
     // ---- what the frame asked the window for
-    apply_commands(ctx, monitor, window, cx);
-    WAKE_MS.store((ctx.0.wake.get().as_millis() as u64).min(MAX_SLEEP), Ordering::Relaxed);
-    // Keeps the loop turning: GPUI rebuilds the whole scene every frame, so a frame cannot be skipped without
-    // erasing the window, and this is GPUI's own mechanism for drawing continuously.
+    apply_commands(ctx, window, cx);
+    // Keeps the loop turning. GPUI rebuilds the whole scene every frame, so a frame cannot be skipped without
+    // erasing the window; this is GPUI's own mechanism for drawing continuously.
     window.request_animation_frame();
 }
 
@@ -227,7 +221,7 @@ fn paint_tooltip(ctx: &Context, screen: Rect, window: &mut Window, cx: &mut gpui
     render::paint(list, window, cx);
 }
 
-fn apply_commands(ctx: &Context, monitor: Option<Vec2>, window: &mut Window, cx: &mut gpui::App) {
+fn apply_commands(ctx: &Context, window: &mut Window, cx: &mut gpui::App) {
     let cmds: Vec<ViewportCommand> = std::mem::take(&mut *ctx.0.cmds.borrow_mut());
     if cmds.is_empty() {
         return;
@@ -244,11 +238,9 @@ fn apply_commands(ctx: &Context, monitor: Option<Vec2>, window: &mut Window, cx:
             ViewportCommand::WindowLevel(level) => platform_level(hwnd, level == WindowLevel::AlwaysOnTop),
         }
     }
-    let _ = monitor;
     if inner.is_some() || outer.is_some() {
         platform_place(hwnd, outer, inner, scale_factor());
     }
-    let _ = size::<gpui::Pixels>;
 }
 
 fn hwnd(window: &Window) -> HWND {
@@ -386,7 +378,9 @@ pub(crate) fn run(title: &'static str, start: Vec2, always_on_top: bool, build: 
                 focused: false,
             })
         });
-        let _ = handle;
+        if handle.is_err() {
+            cx.quit();
+        }
     });
 }
 
