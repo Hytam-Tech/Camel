@@ -210,9 +210,10 @@ fn paint_tooltip(ctx: &Context, screen: Rect, window: &mut Window, cx: &mut gpui
     let galley = p.layout_no_wrap(text, text::FontId::new(10.5, super::FontFamily::Proportional), ecolor::Color32::from_gray(230));
     let pad = vec2(6.0, 3.0);
     let size = galley.size() + pad * 2.0;
-    // above the pointer, and never off the left or right edge of the window
+    // below the pointer like egui's, flipped above only when it would fall off the bottom, and never off the sides
     let x = (at.x - size.x / 2.0).clamp(screen.left() + 2.0, (screen.right() - size.x - 2.0).max(screen.left() + 2.0));
-    let y = (at.y - size.y - 10.0).max(screen.top() + 2.0);
+    let below = at.y + 16.0;
+    let y = if below + size.y <= screen.bottom() - 2.0 { below } else { (at.y - size.y - 10.0).max(screen.top() + 2.0) };
     let box_rect = Rect::from_min_size(pos2(x, y), size);
     p.rect_filled(box_rect, 6.0, ecolor::Color32::from_rgb(44, 44, 46));
     p.rect_stroke(box_rect, 6.0, super::Stroke::new(1.0, ecolor::Color32::from_white_alpha(24)), super::StrokeKind::Inside);
@@ -238,8 +239,14 @@ fn apply_commands(ctx: &Context, window: &mut Window, cx: &mut gpui::App) {
             ViewportCommand::WindowLevel(level) => platform_level(hwnd, level == WindowLevel::AlwaysOnTop),
         }
     }
-    if inner.is_some() || outer.is_some() {
-        platform_place(hwnd, outer, inner, scale_factor());
+    // The move is done here because GPUI cannot set a window's position; the size has to go through GPUI, because a
+    // bare SetWindowPos moves the window but leaves the renderer's surface at the old size and the open panel is
+    // then presented cut off at the closed width.
+    if let Some(at) = outer {
+        platform_move(hwnd, at, scale_factor());
+    }
+    if let Some(s) = inner {
+        window.resize(size(px(s.x), px(s.y)));
     }
 }
 
@@ -251,28 +258,15 @@ fn hwnd(window: &Window) -> HWND {
     }
 }
 
-/// Moves and resizes in one call: two would let the window tear between the move and the resize mid-animation.
-///
-/// GPUI adds a few pixels of its own to whatever height is asked for (a border offset it measured while the window
-/// still had a frame). That is left alone: the body is drawn hanging from the top of the client area and the strip
-/// below it is transparent, and a second corrective `SetWindowPos` stops GPUI painting at all.
-fn platform_place(hwnd: HWND, at: Option<Pos2>, size: Option<Vec2>, scale: f32) {
-    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos};
+/// Moves the window, which is the one thing GPUI offers no way to do.
+fn platform_move(hwnd: HWND, at: Pos2, scale: f32) {
+    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos};
     if hwnd.is_invalid() {
         return;
     }
     let phys = |v: f32| (v * scale).round() as i32;
-    let mut flags = SWP_NOZORDER | SWP_NOACTIVATE;
-    if at.is_none() {
-        flags |= SWP_NOMOVE;
-    }
-    if size.is_none() {
-        flags |= SWP_NOSIZE;
-    }
-    let at = at.unwrap_or(Pos2::ZERO);
-    let s = size.unwrap_or(Vec2::ZERO);
     unsafe {
-        let _ = SetWindowPos(hwnd, None, phys(at.x), phys(at.y), phys(s.x), phys(s.y), flags);
+        let _ = SetWindowPos(hwnd, None, phys(at.x), phys(at.y), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
 

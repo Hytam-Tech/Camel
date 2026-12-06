@@ -69,8 +69,8 @@ pub(crate) fn strip_window_frame(handle: isize) {
     use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute};
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WINDOW_STYLE,
-        WM_NCCALCSIZE, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_SYSMENU, WS_THICKFRAME,
+        GWL_STYLE, GetWindowLongPtrW, SPI_SETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
+        SetWindowLongPtrW, SetWindowPos, WINDOW_STYLE, WM_NCCALCSIZE, WM_SETTINGCHANGE, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_SYSMENU, WS_THICKFRAME,
     };
 
     // No non-client area at all: the client area is the whole window.
@@ -97,6 +97,10 @@ pub(crate) fn strip_window_frame(handle: isize) {
         SetWindowLongPtrW(hwnd, GWL_STYLE, bare.0 as isize);
         let _ = SetWindowSubclass(hwnd, Some(no_frame), 1, 0);
         let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        // GPUI measured how thick the frame was while the window still had one and pads every resize by it, which
+        // made the window wider and taller than asked and left the notch off-centre. It re-measures on
+        // WM_SETTINGCHANGE, and now that the frame is gone the padding it finds is nothing.
+        SendMessageW(hwnd, WM_SETTINGCHANGE, Some(WPARAM(SPI_SETWORKAREA.0 as usize)), Some(LPARAM(0)));
     }
 }
 
