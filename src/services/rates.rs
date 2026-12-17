@@ -82,13 +82,23 @@ pub fn parse(json: &str) -> Option<Table> {
     (per_eur.len() > 5).then_some(Table { per_eur, date: a.date })
 }
 
+/// Asked in order. The second answers in Frankfurter's shape from the same bank's table, and is only asked when the first fails.
+const SOURCES: [&str; 2] = ["https://api.frankfurter.dev/v1/latest", "https://allratestoday.com/api/compat/frankfurter/latest"];
+
 fn fetch() -> Result<Table, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
-    let mut resp = agent
-        .get("https://api.frankfurter.dev/v1/latest")
-        .header("User-Agent", format!("Camel/{}", crate::update::VERSION))
-        .call()
-        .map_err(|e| e.to_string())?;
+    let mut last = String::new();
+    for url in SOURCES {
+        match fetch_from(&agent, url) {
+            Ok(t) => return Ok(t),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+fn fetch_from(agent: &ureq::Agent, url: &str) -> Result<Table, String> {
+    let mut resp = agent.get(url).header("User-Agent", format!("Camel/{}", crate::update::VERSION)).call().map_err(|e| e.to_string())?;
     parse(&resp.body_mut().read_to_string().map_err(|e| e.to_string())?).ok_or_else(|| "unreadable rates".to_owned())
 }
 

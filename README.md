@@ -273,7 +273,7 @@ two small files first. Turn **Plugins** off in Settings to stop them all. A scri
 |---|---|---|
 | lrclib.net | **Synced lyrics** is on and a track plays | The artist, track title and duration. |
 | api.open-meteo.com | **Weather** is on | Your location rounded to about a kilometre (from Windows location, or geocoded from the city you typed, which sends that city name to geocoding-api.open-meteo.com). |
-| api.frankfurter.dev | You type a money question in Spotlight | A request for the latest exchange rates, kept for six hours. Nothing about you is sent. |
+| api.frankfurter.dev | You type a money question in Spotlight | A request for the latest exchange rates, kept for six hours. Nothing about you is sent. If it fails, the same request goes to allratestoday.com, which serves the same table. |
 | api.github.com and github.com | **Check for updates** is on, or you ask for an update | A request for the latest release of this repository, which reveals your IP address and nothing else of yours. |
 
 Lyrics, weather and update checks can each be switched off, and the exchange rates are only fetched when you type a money question, so with those three off and no money questions Camel makes no network requests. The web row in Spotlight only opens your browser when you pick it.
