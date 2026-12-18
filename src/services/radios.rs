@@ -143,7 +143,7 @@ fn bluetooth_batteries() -> Vec<(String, u8)> {
                 let mut raw = [0u8; 512];
                 let name = prop(&z, &DEVPKEY_Device_FriendlyName, &mut raw)
                     .map(|(_, n)| {
-                        String::from_utf16_lossy(&raw[..n].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>())
+                        String::from_utf16_lossy(&raw[..n].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>())
                             .trim_end_matches('\0')
                             .to_owned()
                     })

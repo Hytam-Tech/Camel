@@ -517,7 +517,7 @@ impl ColorImage {
     /// BGRA, so the red and blue channels are swapped here, the same way GPUI's own image loader does it.
     pub fn from_rgba_unmultiplied(size: [usize; 2], rgba: &[u8]) -> Self {
         let mut bgra = rgba.to_vec();
-        for px in bgra.chunks_exact_mut(4) {
+        for px in bgra.as_chunks_mut::<4>().0.iter_mut() {
             px.swap(0, 2);
         }
         Self { size, bgra }
@@ -525,16 +525,16 @@ impl ColorImage {
 }
 
 #[derive(Clone)]
-pub struct TextureHandle(Arc<gpui::RenderImage>);
+pub struct TextureHandle(Arc<gpui_kit::RenderImage>);
 
 impl TextureHandle {
     fn new(image: ColorImage) -> Self {
         let [w, h] = image.size;
         let buf = image::RgbaImage::from_raw(w as u32, h as u32, image.bgra).unwrap_or_else(|| image::RgbaImage::new(1, 1));
-        Self(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buf)])))
+        Self(Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(buf)])))
     }
 
-    pub(crate) fn inner(&self) -> Arc<gpui::RenderImage> {
+    pub(crate) fn inner(&self) -> Arc<gpui_kit::RenderImage> {
         self.0.clone()
     }
 }

@@ -2,9 +2,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{HSTRING, w};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -171,10 +168,11 @@ fn url_encode(s: &str) -> String {
     out
 }
 
+/// Opens a file, folder or link without Camel's administrator rights. On its own thread: the call into Explorer pumps
+/// window messages while it waits, which must not happen in the middle of drawing a frame.
 pub fn launch(path: &Path) {
-    unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(path.as_os_str()), None, None, SW_SHOWNORMAL);
-    }
+    let target = path.as_os_str().to_owned();
+    std::thread::spawn(move || crate::platform::open_unelevated(&target, ""));
 }
 
 fn fmt_num(v: f64) -> String {

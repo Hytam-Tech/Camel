@@ -15,6 +15,7 @@ pub(crate) mod radios;
 pub(crate) mod rates;
 pub(crate) mod router;
 pub(crate) mod system;
+pub(crate) mod taskbar;
 pub(crate) mod tokens;
 pub(crate) mod update;
 pub(crate) mod weather;

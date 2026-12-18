@@ -124,7 +124,8 @@ pub fn parse(query: &str) -> Option<Query> {
             amount = Some(v * mult.unwrap_or(1.0));
         } else if matches!(t, "to" | "in" | "into" | "ke" | "jadi" | "as") {
             explicit_to = true;
-        } else if let Some(c) = currency(t) {
+        } else {
+            let c = currency(t)?;
             if from.is_none() && !explicit_to {
                 from = Some(c);
             } else if to.is_none() {
@@ -132,8 +133,6 @@ pub fn parse(query: &str) -> Option<Query> {
             } else {
                 return None;
             }
-        } else {
-            return None;
         }
     }
     // "usd idr 100" and "100 usd idr" both mean from the first currency to the second

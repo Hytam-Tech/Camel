@@ -1,8 +1,8 @@
 use crate::app::Notch;
 use crate::prelude::*;
 
-/// The Settings page: three groups, one shown at a time, each a short list of switches in two columns.
-const PAGES: [&str; 3] = ["General", "Media and data", "Alerts"];
+/// The Settings page: four groups, one shown at a time, each a short list of switches in two columns.
+const PAGES: [&str; 4] = ["General", "Media and data", "Alerts", "Dock"];
 const ROW: f32 = SETTINGS_ROW;
 
 impl Notch {
@@ -46,12 +46,22 @@ impl Notch {
                 ("Hide on fullscreen", &mut s.hide_fullscreen),
                 ("Spotlight (Alt+Space)", &mut s.spotlight),
                 ("Check for updates", &mut s.auto_update),
+                ("Replace the taskbar", &mut s.dock),
             ],
             1 => vec![
                 ("Synced lyrics", &mut s.lyrics),
                 ("Weather", &mut s.weather),
                 ("Clipboard history", &mut s.clipboard_toast),
                 ("Claude Code sessions", &mut s.agents),
+            ],
+            3 => vec![
+                ("Auto-hide the dock", &mut s.dock_autohide),
+                ("Volume", &mut s.dock_volume),
+                ("Battery", &mut s.dock_battery),
+                ("Network", &mut s.dock_network),
+                ("Now playing", &mut s.dock_media),
+                ("Weather", &mut s.dock_weather),
+                ("CPU and RAM", &mut s.dock_readings),
             ],
             _ => vec![
                 ("Privacy indicators", &mut s.privacy_dots),
@@ -88,7 +98,7 @@ impl Notch {
         }
         if self.settings_page == 0 {
             // under both columns: the accent colour, as a row of swatches
-            let row = Rect::from_min_size(pos2(o.x + MARGIN, o.y + APPS_TOP + 3.0 * ROW + GAP_S), vec2(OPEN_W - 2.0 * MARGIN, ROW));
+            let row = Rect::from_min_size(pos2(o.x + MARGIN, o.y + APPS_TOP + 4.0 * ROW + GAP_S), vec2(OPEN_W - 2.0 * MARGIN, ROW));
             p.rect_filled(row, 9.0, fade(fill(15), a));
             p.text(pos2(row.left() + ROW_PAD, row.center().y), Align2::LEFT_CENTER, "Accent colour", font(12.0), fade(Color32::WHITE, a));
             let (r, step) = (6.0, 22.0);
@@ -105,6 +115,39 @@ impl Notch {
                 if resp.clicked() {
                     self.settings.accent = i;
                 }
+            }
+        }
+        if self.settings_page == 3 {
+            // under both columns: the icon size, as three chips
+            let row = Rect::from_min_size(pos2(o.x + MARGIN, o.y + APPS_TOP + 4.0 * ROW + GAP_S), vec2(OPEN_W - 2.0 * MARGIN, ROW));
+            p.rect_filled(row, 9.0, fade(fill(15), a));
+            p.text(pos2(row.left() + ROW_PAD, row.center().y), Align2::LEFT_CENTER, "Icon size", font(12.0), fade(Color32::WHITE, a));
+            let mut right = row.right() - ROW_PAD;
+            for (i, name) in ["Large", "Medium", "Small"].iter().enumerate() {
+                let size = 2 - i as u8;
+                let galley = p.layout_no_wrap((*name).to_owned(), font(11.0), Color32::WHITE);
+                let chip = Rect::from_min_max(pos2(right - galley.size().x - 2.0 * GAP, row.top() + 3.0), pos2(right, row.bottom() - 3.0));
+                let resp = hit(ui, &format!("dock-size{size}"), chip);
+                let chosen = self.settings.dock_size == size;
+                p.rect_filled(
+                    chip,
+                    7.0,
+                    fade(
+                        if chosen {
+                            fill(36)
+                        } else if resp.hovered() {
+                            fill(22)
+                        } else {
+                            fill(15)
+                        },
+                        a,
+                    ),
+                );
+                p.text(chip.center(), Align2::CENTER_CENTER, *name, font(11.0), fade(if chosen { Color32::WHITE } else { GRAY }, a));
+                if resp.clicked() {
+                    self.settings.dock_size = size;
+                }
+                right = chip.left() - GAP_S;
             }
         }
         if self.settings_page == 1 {

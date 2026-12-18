@@ -8,9 +8,9 @@
 use super::paint::Entry;
 use super::text::Fonts;
 use super::{Context, DroppedFile, Key, Modifiers, Pos2, Press, Rect, Ui, Vec2, ViewportCommand, WindowLevel, pos2, render, text, vec2};
-use gpui::{
-    AppContext as _, Application, Bounds, Context as GpuiCx, ExternalPaths, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, Styled, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, px, size,
+use gpui_kit::{
+    AppContext as _, Bounds, Context as GpuiCx, ExternalPaths, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    Styled, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, px, size,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -59,7 +59,7 @@ struct Root {
 }
 
 impl Focusable for Root {
-    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+    fn focus_handle(&self, _: &gpui_kit::App) -> FocusHandle {
         self.focus.clone()
     }
 }
@@ -70,7 +70,7 @@ impl Render for Root {
         // Taking focus is a state change, so asking for it on every render would notify this view forever.
         if !self.focused {
             self.focused = true;
-            window.focus(&self.focus);
+            window.focus(&self.focus, _cx);
         }
 
         let press = pending.clone();
@@ -84,34 +84,34 @@ impl Render for Root {
             .track_focus(&self.focus)
             .key_context("Camel")
             .size_full()
-            .on_mouse_down(gpui::MouseButton::Left, move |e, window, _| {
+            .on_mouse_down(gpui_kit::MouseButton::Left, move |e, window, _| {
                 let mut p = press.borrow_mut();
                 p.down = true;
                 p.press_origin = Some(point(e.position));
                 window.refresh();
             })
-            .on_mouse_up(gpui::MouseButton::Left, move |_, window, _| {
+            .on_mouse_up(gpui_kit::MouseButton::Left, move |_, window, _| {
                 let mut p = release.borrow_mut();
                 p.down = false;
                 p.released = true;
                 p.primary_clicked = true;
                 window.refresh();
             })
-            .on_mouse_up(gpui::MouseButton::Right, {
+            .on_mouse_up(gpui_kit::MouseButton::Right, {
                 let p = pending.clone();
                 move |_, window, _| {
                     p.borrow_mut().secondary_clicked = true;
                     window.refresh();
                 }
             })
-            .on_mouse_up(gpui::MouseButton::Middle, {
+            .on_mouse_up(gpui_kit::MouseButton::Middle, {
                 let p = pending.clone();
                 move |_, window, _| {
                     p.borrow_mut().middle_clicked = true;
                     window.refresh();
                 }
             })
-            .on_scroll_wheel(move |e, window, _| {
+            .on_scroll(move |e, window, _| {
                 let d = e.delta.pixel_delta(px(20.0));
                 let mut p = scroll.borrow_mut();
                 p.scroll += vec2(f32::from(d.x), f32::from(d.y));
@@ -140,17 +140,17 @@ impl Render for Root {
     }
 }
 
-fn point(p: gpui::Point<gpui::Pixels>) -> Pos2 {
+fn point(p: gpui_kit::Point<gpui_kit::Pixels>) -> Pos2 {
     pos2(f32::from(p.x), f32::from(p.y))
 }
 
 fn frame(
-    bounds: Bounds<gpui::Pixels>,
+    bounds: Bounds<gpui_kit::Pixels>,
     app: &Rc<RefCell<Box<dyn App>>>,
     ctx: &Context,
     pending: &Rc<RefCell<Pending>>,
     window: &mut Window,
-    cx: &mut gpui::App,
+    cx: &mut gpui_kit::App,
 ) {
     SCALE.store(window.scale_factor().to_bits(), Ordering::Relaxed);
     let screen =
@@ -212,7 +212,7 @@ fn frame(
 }
 
 /// The hover text two pages ask for, drawn last so it sits over the page.
-fn paint_tooltip(ctx: &Context, screen: Rect, window: &mut Window, cx: &mut gpui::App) {
+fn paint_tooltip(ctx: &Context, screen: Rect, window: &mut Window, cx: &mut gpui_kit::App) {
     let Some((at, text)) = ctx.0.tooltip.borrow_mut().take() else { return };
     let p = super::Painter::new(ctx.clone(), screen);
     let galley = p.layout_no_wrap(text, text::FontId::new(10.5, super::FontFamily::Proportional), ecolor::Color32::from_gray(230));
@@ -230,7 +230,7 @@ fn paint_tooltip(ctx: &Context, screen: Rect, window: &mut Window, cx: &mut gpui
     render::paint(list, window, cx);
 }
 
-fn apply_commands(ctx: &Context, window: &mut Window, cx: &mut gpui::App) {
+fn apply_commands(ctx: &Context, window: &mut Window, cx: &mut gpui_kit::App) {
     let cmds: Vec<ViewportCommand> = std::mem::take(&mut *ctx.0.cmds.borrow_mut());
     if cmds.is_empty() {
         return;
@@ -258,7 +258,7 @@ fn apply_commands(ctx: &Context, window: &mut Window, cx: &mut gpui::App) {
     }
 }
 
-fn hwnd(window: &Window) -> HWND {
+pub(crate) fn hwnd(window: &Window) -> HWND {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
         Ok(RawWindowHandle::Win32(h)) => HWND(h.hwnd.get() as *mut std::ffi::c_void),
@@ -342,11 +342,20 @@ fn platform_level(hwnd: HWND, on_top: bool) {
 }
 
 /// Opens the window and runs until it closes. `build` gets the context so the app can keep it.
-pub(crate) fn run(title: &'static str, start: Vec2, always_on_top: bool, build: impl FnOnce(&Context) -> Box<dyn App> + 'static) {
-    Application::new().run(move |cx: &mut gpui::App| {
+/// `then` opens the other windows once the app is running, and gets the UI face's family name.
+pub(crate) fn run(
+    title: &'static str,
+    start: Vec2,
+    always_on_top: bool,
+    build: impl FnOnce(&Context) -> Box<dyn App> + 'static,
+    then: impl FnOnce(&mut gpui_kit::App, SharedString) + 'static,
+) {
+    gpui_kit::application().with_assets(crate::app::dock_view::Assets).run(move |cx: &mut gpui_kit::App| {
+        // GPUI Kit first: the dock's components need it, and the notch does not mind it
+        gpui_kit::init(cx);
         let (regular, bold) = install_fonts(cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds { origin: gpui::point(px(0.0), px(0.0)), size: size(px(start.x), px(start.y)) })),
+            window_bounds: Some(WindowBounds::Windowed(Bounds { origin: gpui_kit::point(px(0.0), px(0.0)), size: size(px(start.x), px(start.y)) })),
             titlebar: None,
             focus: false,
             show: true,
@@ -362,9 +371,13 @@ pub(crate) fn run(title: &'static str, start: Vec2, always_on_top: bool, build: 
             window_min_size: None,
             window_decorations: None,
             tabbing_identifier: None,
+            // the springs and the lyrics scroll at the display rate even though the notch is rarely the active window
+            inactive_frame_interval: None,
+            ..WindowOptions::default()
         };
         let ctx = Context::new();
-        let handle = cx.open_window(options, |window, cx| {
+        let family = regular.clone();
+        let opening = cx.open_window(options, move |window, cx| {
             ctx.set_fonts(Rc::new(Fonts::new(window.text_system().clone(), regular, bold)));
             // GPUI's PopUp is a tool window but not a topmost one, so the z-band is set here either way
             platform_level(hwnd(window), always_on_top);
@@ -374,44 +387,46 @@ pub(crate) fn run(title: &'static str, start: Vec2, always_on_top: bool, build: 
             // `monitor::keep_on_top` finds the window by this title; GPUI leaves a PopUp's text empty
             platform_title(hwnd(window), title);
             let ctx2 = ctx.clone();
-            cx.new(|cx| Root {
-                app: Rc::new(RefCell::new(build(&ctx2))),
-                ctx: ctx2,
-                pending: Rc::new(RefCell::new(Pending::default())),
-                focus: cx.focus_handle(),
-                focused: false,
+            cx.new(|cx| {
+                // While hidden no frame runs, so this keeps the app's logic (which decides to show the window again) turning.
+                cx.spawn_in(window, async move |this, cx| {
+                    loop {
+                        cx.background_executor().timer(Duration::from_millis(250)).await;
+                        if !HIDDEN.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        let ok = this.update_in(cx, |root: &mut Root, window, cx| {
+                            root.app.borrow_mut().logic(&root.ctx);
+                            apply_commands(&root.ctx, window, cx);
+                        });
+                        if ok.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+                Root {
+                    app: Rc::new(RefCell::new(build(&ctx2))),
+                    ctx: ctx2,
+                    pending: Rc::new(RefCell::new(Pending::default())),
+                    focus: cx.focus_handle(),
+                    focused: false,
+                }
             })
         });
-        match handle {
-            Ok(handle) => {
-                // While hidden no frame runs, so this keeps the app's logic (which decides to show the window again) turning.
-                let _ = handle.update(cx, |_, window, cx| {
-                    cx.spawn_in(window, async move |this, cx| {
-                        loop {
-                            cx.background_executor().timer(Duration::from_millis(250)).await;
-                            if !HIDDEN.load(Ordering::Relaxed) {
-                                continue;
-                            }
-                            let ok = this.update_in(cx, |root, window, cx| {
-                                root.app.borrow_mut().logic(&root.ctx);
-                                apply_commands(&root.ctx, window, cx);
-                            });
-                            if ok.is_err() {
-                                break;
-                            }
-                        }
-                    })
-                    .detach();
-                });
+        cx.spawn(async move |cx| {
+            if opening.await.is_err() {
+                cx.update(|cx| cx.quit());
             }
-            Err(_) => cx.quit(),
-        }
+        })
+        .detach();
+        then(cx, family);
     });
 }
 
 /// Registers the UI face and reports the family names to shape with. SF Pro is used only when its files are next to
 /// the exe; Open Sans (OFL) is embedded and is the fallback.
-fn install_fonts(cx: &mut gpui::App) -> (SharedString, SharedString) {
+fn install_fonts(cx: &mut gpui_kit::App) -> (SharedString, SharedString) {
     let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default();
     let dirs = [exe.join("fonts"), exe.join("../../fonts"), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fonts")];
     let load = |file: &str| dirs.iter().find_map(|d| std::fs::read(d.join(file)).ok());

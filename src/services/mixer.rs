@@ -129,6 +129,14 @@ impl Master {
     pub fn read(&self) -> Option<(f32, bool)> {
         unsafe { Some((self.0.GetMasterVolumeLevelScalar().ok()?, self.0.GetMute().ok()?.as_bool())) }
     }
+
+    pub fn set_level(&self, level: f32) {
+        let _ = unsafe { self.0.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), null()) };
+    }
+
+    pub fn set_muted(&self, muted: bool) {
+        let _ = unsafe { self.0.SetMute(muted, null()) };
+    }
 }
 
 /// Flips mute on the default speakers (or microphone) and returns the new state; None when there is no such device.

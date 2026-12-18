@@ -26,7 +26,7 @@ fn fit(w: u32, h: u32, rgba: Vec<u8>, max: u32) -> Result<(u32, u32, Vec<u8>), S
 
 fn read(engine: &OcrEngine, w: u32, h: u32, mut px: Vec<u8>) -> windows::core::Result<String> {
     // the engine takes BGRA
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0.iter_mut() {
         p.swap(0, 2);
     }
     let writer = DataWriter::new()?;

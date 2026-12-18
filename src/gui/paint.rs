@@ -271,11 +271,11 @@ impl Painter {
     }
 
     pub fn layout(&self, text: String, font: FontId, color: Color32, wrap_width: f32) -> Arc<Galley> {
-        self.ctx.fonts().layout(text, font, color, wrap_width, gpui::TextAlign::Left)
+        self.ctx.fonts().layout(text, font, color, wrap_width, gpui_kit::TextAlign::Left)
     }
 
     pub fn layout_job(&self, job: LayoutJob) -> Arc<Galley> {
-        let align = if job.halign == emath::Align::Center { gpui::TextAlign::Center } else { gpui::TextAlign::Left };
+        let align = if job.halign == emath::Align::Center { gpui_kit::TextAlign::Center } else { gpui_kit::TextAlign::Left };
         self.ctx.fonts().layout(job.text, job.font, job.color, job.wrap_width, align)
     }
 

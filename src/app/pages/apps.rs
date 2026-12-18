@@ -80,7 +80,8 @@ impl Notch {
                 fade(Color32::WHITE, a),
             );
             let b = Rect::from_center_size(pos2(row.right() - 50.0, row.center().y), vec2(64.0, 18.0));
-            let br = hit(ui, "leftclean", b);
+            let every = found.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join("\n");
+            let br = hit(ui, "leftclean", b).on_hover_text(every);
             p.rect_filled(b, 9.0, fade(if br.hovered() { ORANGE } else { ORANGE.gamma_multiply(0.8) }, a));
             p.text(b.center(), Align2::CENTER_CENTER, "Clean up", bold(10.5), fade(Color32::BLACK, a));
             let x = Rect::from_center_size(pos2(row.right() - 10.0, row.center().y), vec2(16.0, 18.0));
@@ -192,7 +193,12 @@ impl Notch {
                 };
                 self.show_toast(ToastIcon::Apps, title, body);
             } else {
-                let body = format!("{} locked folder(s). Click Clean up again to delete them for good at restart", left.len());
+                // a second refusal: either not under Program Files or not queueable, so promising a restart would be wrong
+                let body = if confirmed {
+                    format!("{} folder(s) could not be removed. Close the program using them and try again", left.len())
+                } else {
+                    format!("{} locked folder(s). Click Clean up again to delete them for good at restart", left.len())
+                };
                 self.leftovers = Some(left);
                 self.leftovers_locked = !confirmed;
                 self.show_toast(ToastIcon::Apps, "Some files are in use", body);

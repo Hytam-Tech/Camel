@@ -1,6 +1,7 @@
 //! The `Notch` app state and the frame loop. `ui()` picks the mode (closed pill, open page, toast, Spotlight), springs
 //! the body size, resizes the OS window to fit (`fit_window`) and calls the page drawer for the current `Tab`.
 
+pub(crate) mod dock_view;
 mod draw;
 pub(crate) mod icons;
 pub(crate) mod layout;
@@ -685,6 +686,7 @@ impl Notch {
     }
 
     fn poll_window(&mut self, ctx: &egui::Context) {
+        self.feed_dock();
         let fullscreen = self.settings.hide_fullscreen && monitor::fullscreen_app() && !self.spot.open;
         if self.settings.always_on_top && !fullscreen && self.topmost_at.elapsed() > Duration::from_secs(1) {
             self.topmost_at = Instant::now();
@@ -693,6 +695,33 @@ impl Notch {
         if fullscreen != self.hidden {
             self.hidden = fullscreen;
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(!fullscreen));
+        }
+    }
+
+    /// The dock runs in its own window and shows what the notch already watches: it follows the settings from here,
+    /// whichever path changed them, and its media buttons come back through here to the one media service.
+    fn feed_dock(&mut self) {
+        let s = &self.settings;
+        let m = if s.dock && s.dock_media { Some(self.media.state()) } else { None };
+        let stats = &self.monitor.stats;
+        let weather = match self.weather.status() {
+            weather::Status::Ready(w) if s.dock_weather && s.weather => Some((w.temp, w.code)),
+            _ => None,
+        };
+        dock_view::publish(dock_view::Feed {
+            on: s.dock,
+            hide_fullscreen: s.hide_fullscreen,
+            size: s.dock_size,
+            autohide: s.dock_autohide,
+            volume: s.dock_volume,
+            network: s.dock_network,
+            battery: if s.dock_battery { stats.battery.map(|b| (b, stats.charging)) } else { None },
+            media: m.filter(|m| !m.title.is_empty()).map(|m| (m.title, m.artist, m.playing)),
+            weather,
+            readings: s.dock_readings.then_some((stats.cpu, stats.ram)),
+        });
+        for cmd in dock_view::take_media_commands() {
+            self.media.send(cmd);
         }
     }
 
@@ -1019,7 +1048,7 @@ impl Notch {
                     MIXER_H
                 } else if self.tab == Tab::Stats {
                     STATS_H
-                } else if self.tab == Tab::Settings && self.settings_page == 0 {
+                } else if self.tab == Tab::Settings && matches!(self.settings_page, 0 | 3) {
                     SETTINGS_GENERAL_H
                 } else if self.tab == Tab::Clock && month_rows(Local::now().date_naive()) > 5 {
                     OPEN_H + 14.0

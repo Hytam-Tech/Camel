@@ -91,7 +91,7 @@ fn clean_name(n: &str) -> String {
     n.to_lowercase().trim_end_matches(".exe").to_owned()
 }
 
-fn protected(name: &str) -> bool {
+pub(crate) fn protected(name: &str) -> bool {
     PROTECTED.contains(&name)
 }
 

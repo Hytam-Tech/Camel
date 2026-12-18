@@ -3,7 +3,7 @@
 
 use ecolor::Color32;
 use emath::{Rect, Vec2, pos2, vec2};
-use gpui::{Font, FontWeight, SharedString, TextAlign, TextRun, WindowTextSystem, px};
+use gpui_kit::{Font, FontWeight, SharedString, TextAlign, TextRun, WindowTextSystem, px};
 use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -27,13 +27,13 @@ impl FontId {
 /// The font families in use, resolved once at startup: the UI face and its semibold cut. SF Pro is not
 /// redistributable, so it is used only when found next to the exe; Open Sans is embedded as the fallback.
 pub(crate) struct Fonts {
-    text: Arc<WindowTextSystem>,
+    text: std::rc::Rc<WindowTextSystem>,
     regular: SharedString,
     bold: SharedString,
 }
 
 impl Fonts {
-    pub(crate) fn new(text: Arc<WindowTextSystem>, regular: SharedString, bold: SharedString) -> Self {
+    pub(crate) fn new(text: std::rc::Rc<WindowTextSystem>, regular: SharedString, bold: SharedString) -> Self {
         Self { text, regular, bold }
     }
 
@@ -61,7 +61,7 @@ impl Fonts {
             line_height: h,
             ascent: f32::from(line.ascent),
             align: TextAlign::Left,
-            shaped: Shaped::One(line),
+            shaped: Shaped::One(Box::new(line)),
         })
     }
 
@@ -97,14 +97,14 @@ pub(crate) fn line_height(size: f32) -> f32 {
 
 /// `Color32` carries premultiplied alpha (`fill(40)` is grey 40 at alpha 40, not grey 40 at 16%), while GPUI wants
 /// straight alpha. Dividing the colour back out here is what keeps every translucent fill the brightness it had.
-pub(crate) fn hsla(c: Color32) -> gpui::Hsla {
+pub(crate) fn hsla(c: Color32) -> gpui_kit::Hsla {
     let [r, g, b, a] = c.to_srgba_unmultiplied();
-    gpui::Rgba { r: f32::from(r) / 255.0, g: f32::from(g) / 255.0, b: f32::from(b) / 255.0, a: f32::from(a) / 255.0 }.into()
+    gpui_kit::Rgba { r: f32::from(r) / 255.0, g: f32::from(g) / 255.0, b: f32::from(b) / 255.0, a: f32::from(a) / 255.0 }.into()
 }
 
 pub(crate) enum Shaped {
-    One(gpui::ShapedLine),
-    Wrapped(gpui::WrappedLine),
+    One(Box<gpui_kit::ShapedLine>),
+    Wrapped(gpui_kit::WrappedLine),
 }
 
 /// Text that has been shaped and measured, ready to paint. Same role as egui's galley.
@@ -142,13 +142,13 @@ impl Galley {
         }
     }
 
-    pub(crate) fn paint(&self, at: emath::Pos2, window: &mut gpui::Window, cx: &mut gpui::App) {
-        let origin = gpui::point(px(at.x), px(at.y));
+    pub(crate) fn paint(&self, at: emath::Pos2, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+        let origin = gpui_kit::point(px(at.x), px(at.y));
         let lh = px(self.line_height);
         let _ = match &self.shaped {
-            Shaped::One(l) => l.paint(origin, lh, window, cx),
+            Shaped::One(l) => l.paint(origin, lh, TextAlign::Left, None, window, cx),
             Shaped::Wrapped(l) => {
-                let bounds = gpui::Bounds { origin, size: gpui::size(px(self.rect.width()), px(self.rect.height())) };
+                let bounds = gpui_kit::Bounds { origin, size: gpui_kit::size(px(self.rect.width()), px(self.rect.height())) };
                 l.paint(origin, lh, self.align, Some(bounds), window, cx)
             }
         };
@@ -207,7 +207,7 @@ mod tests {
     fn colours_survive_the_trip_to_gpui() {
         let to_u8 = |v: f32| (v * 255.0).round() as u8;
         let round = |c: Color32| {
-            let back: gpui::Rgba = hsla(c).into();
+            let back: gpui_kit::Rgba = hsla(c).into();
             [to_u8(back.r), to_u8(back.g), to_u8(back.b), to_u8(back.a)]
         };
         assert_eq!(round(Color32::from_rgb(10, 132, 255)), [10, 132, 255, 255]);

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::Win32::UI::Shell::{
     FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW, ShellExecuteW,
@@ -142,41 +142,12 @@ fn shell_open(target: &str, args: &str) -> bool {
 /// machine-wide (HKLM) entry is admin-written and starts directly.
 pub fn uninstall(app: &App) -> bool {
     let (exe, args) = split_command(&app.uninstall);
-    if app.scope == Scope::User { shell_open_unelevated(&exe, &args) } else { shell_open(&exe, &args) }
-}
-
-/// Runs `target` as the signed-in user, without Camel's elevation, by asking the desktop Explorer window to start it
-/// (the documented "ShellWindows -> IShellDispatch2::ShellExecute" route). Fails, and starts nothing, if Explorer
-/// is not running.
-fn shell_open_unelevated(target: &str, args: &str) -> bool {
-    use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IDispatch, IServiceProvider};
-    use windows::Win32::System::Variant::VARIANT;
-    use windows::Win32::UI::Shell::{
-        CSIDL_DESKTOP, IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellWindows, SID_STopLevelBrowser, SVGIO_BACKGROUND, SWC_DESKTOP,
-        SWFO_NEEDDISPATCH, ShellWindows,
-    };
-    use windows::core::{BSTR, Interface};
-    let run = || -> windows::core::Result<()> {
-        unsafe {
-            // already initialised on the UI thread (OLE drag and drop) is fine; the result is not needed
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
-            let mut hwnd = 0;
-            let desktop = windows.FindWindowSW(&VARIANT::from(CSIDL_DESKTOP as i32), &VARIANT::default(), SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH)?;
-            let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
-            // the view only hands out IDispatch for its background; IShellFolderViewDual is asked of that
-            let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
-            let view: IShellFolderViewDual = background.cast()?;
-            let shell: IShellDispatch2 = view.Application()?.cast()?;
-            shell.ShellExecute(&BSTR::from(target), &VARIANT::from(args), &VARIANT::from(""), &VARIANT::from("open"), &VARIANT::from(1i32))
-        }
-    };
-    run().is_ok()
+    if app.scope == Scope::User { crate::platform::open_unelevated(exe.as_ref(), &args) } else { shell_open(&exe, &args) }
 }
 
 pub fn open_location(app: &App) -> bool {
     let dir = PathBuf::from(app.location.trim_matches('"'));
-    dir.is_dir() && shell_open(&dir.to_string_lossy(), "")
+    dir.is_dir() && crate::platform::open_unelevated(dir.as_os_str(), "")
 }
 
 /// True while the program's registry entry exists, so false once its uninstaller has finished.
@@ -193,20 +164,45 @@ fn safe_name(n: &str) -> bool {
     n.chars().count() >= 4 && !n.ends_with('.') && !n.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) && !GENERIC.contains(&n.to_lowercase().as_str())
 }
 
+/// Windows paths compare without case; `Path` does not.
+fn lower(p: &Path) -> PathBuf {
+    PathBuf::from(p.to_string_lossy().to_lowercase())
+}
+
+/// A path on a drive letter with no `..`: only such a path can be judged by its text.
+fn plain(p: &Path) -> bool {
+    matches!(p.components().next(), Some(Component::Prefix(x)) if matches!(x.kind(), Prefix::Disk(_)))
+        && p.has_root()
+        && !p.components().any(|c| c == Component::ParentDir)
+}
+
+/// True when the path or a folder above it is a link or junction, so the text does not say where it really leads.
+fn has_link(p: &Path) -> bool {
+    p.ancestors().any(|a| std::fs::symlink_metadata(a).is_ok_and(|m| m.file_type().is_symlink()))
+}
+
+/// Inside the user's own AppData, where an elevated delete gives a less privileged process nothing it did not have.
+/// An AppData moved with a junction counts as outside: failing closed only means no clean-up is offered.
+fn in_user_data(p: &Path) -> bool {
+    let (path, roots) = (lower(p), ["APPDATA", "LOCALAPPDATA"]);
+    plain(p) && !has_link(p) && roots.iter().filter_map(std::env::var_os).map(|r| lower(Path::new(&r))).any(|r| path != r && path.starts_with(r))
+}
+
 /// A folder deep enough to be one program's own: never a shared root, nothing under Windows, WindowsApps, or the
 /// user's own folders (Documents, Desktop, Downloads...). The registry `InstallLocation` is only a claim, and a
 /// per-user entry can be written by any process, so this is the line between "leftover" and "the user's files".
 fn safe_dir(p: &Path) -> bool {
-    let env = |v: &str| std::env::var_os(v).map(PathBuf::from);
+    let env = |v: &str| std::env::var_os(v).map(|d| lower(Path::new(&d)));
     let roots = ["ProgramFiles", "ProgramFiles(x86)", "ProgramData", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
     let profile = env("USERPROFILE");
-    let user_folders = ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos", "OneDrive", "Favorites"];
-    let below = |d: Option<PathBuf>| d.is_some_and(|d| p.starts_with(d));
-    p.is_absolute()
+    let user_folders = ["desktop", "documents", "downloads", "music", "pictures", "videos", "onedrive", "favorites"];
+    let path = lower(p);
+    let below = |d: Option<PathBuf>| d.is_some_and(|d| path.starts_with(d));
+    plain(p)
         && p.components().count() >= 4
         && !below(env("SystemRoot"))
-        && !roots.iter().filter_map(|v| env(v)).any(|d| d == p)
-        && !["ProgramFiles", "ProgramFiles(x86)"].iter().any(|v| below(env(v).map(|d| d.join("WindowsApps"))))
+        && !roots.iter().filter_map(|v| env(v)).any(|d| d == path)
+        && !["ProgramFiles", "ProgramFiles(x86)"].iter().any(|v| below(env(v).map(|d| d.join("windowsapps"))))
         && !user_folders.iter().any(|f| below(profile.as_ref().map(|d| d.join(f))))
 }
 
@@ -239,6 +235,10 @@ pub fn leftovers(app: &App) -> Vec<PathBuf> {
             }
         }
     }
+    // any process can write a per-user entry, so it must not aim the elevated clean-up outside the user's AppData
+    if app.scope == Scope::User {
+        found.retain(|p| in_user_data(p));
+    }
     found
 }
 
@@ -246,9 +246,13 @@ pub fn leftovers(app: &App) -> Vec<PathBuf> {
 /// deleting it for good (`FOF_WANTNUKEWARNING`) instead of doing so silently.
 pub fn recycle(paths: &[PathBuf]) -> bool {
     let mut wide: Vec<u16> = Vec::new();
-    for p in paths {
+    // checked again here: a folder can be swapped for a junction between finding it and the click
+    for p in paths.iter().filter(|p| !has_link(p)) {
         wide.extend(p.as_os_str().encode_wide());
         wide.push(0);
+    }
+    if wide.is_empty() {
+        return false;
     }
     wide.push(0);
     let mut op = SHFILEOPSTRUCTW {
@@ -278,11 +282,12 @@ fn post_order(p: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// For what cannot be removed now, such as a shell extension Explorer still has loaded: Windows deletes it at the
-/// next restart. Needs administrator rights. This deletes for good, it does not use the Recycle Bin.
+/// next restart. Needs administrator rights. This deletes for good, it does not use the Recycle Bin. Only under Program
+/// Files: anywhere a less privileged process can write, it could swap in a junction before the restart.
 pub fn delete_on_reboot(paths: &[PathBuf]) -> bool {
     use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
     let mut queue = Vec::new();
-    for p in paths {
+    for p in paths.iter().filter(|p| plain(p) && !has_link(p) && crate::settings::admin_only_folder(p)) {
         post_order(p, &mut queue);
     }
     !queue.is_empty() && queue.iter().all(|p| unsafe { MoveFileExW(&HSTRING::from(p.as_os_str()), PCWSTR::null(), MOVEFILE_DELAY_UNTIL_REBOOT) }.is_ok())
@@ -301,19 +306,28 @@ fn record_path() -> PathBuf {
     std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Camel").join("uninstall.json")
 }
 
-/// A saved leftover is only trusted if it still looks like what `leftovers` would have produced: a folder directly
-/// under one of the usual data roots, with a non-generic name. The file is user-writable and Camel may run elevated,
-/// so a hand-edited path must not be able to point Clean up at anything else.
+/// A saved leftover is only trusted if it is a folder directly under the user's AppData, with a non-generic name. The
+/// file is user-writable and Camel may run elevated, so a hand-edited path must not point Clean up at anything else.
 fn trusted_leftover(p: &Path) -> bool {
-    let roots = ["APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)"];
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    p.is_dir() && safe_name(&name) && p.parent().is_some_and(|d| roots.iter().filter_map(std::env::var_os).any(|r| Path::new(&r) == d))
+    let direct = ["APPDATA", "LOCALAPPDATA"].iter().filter_map(std::env::var_os).any(|r| p.parent() == Some(Path::new(&r)));
+    direct && safe_name(&name) && p.is_dir() && in_user_data(p)
+}
+
+/// Nothing in the saved record is believed. A pending program still in the registry is taken from the registry; one
+/// that is gone is treated as per-user, which limits its leftovers to AppData.
+fn distrust(mut r: Record, installed: &[App]) -> Record {
+    r.leftovers.retain(|p| trusted_leftover(p));
+    r.pending = r.pending.map(|saved| {
+        let live = installed.iter().find(|a| a.scope == saved.scope && a.key_path == saved.key_path);
+        live.cloned().unwrap_or(App { scope: Scope::User, ..saved })
+    });
+    r
 }
 
 pub fn load_record() -> Record {
-    let mut r: Record = std::fs::read_to_string(record_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    r.leftovers.retain(|p| trusted_leftover(p));
-    r
+    let r: Record = std::fs::read_to_string(record_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    distrust(r, &list())
 }
 
 pub fn save_record(r: &Record) {
@@ -508,6 +522,45 @@ mod tests {
         assert_eq!(back.leftover_name, "Demo");
         assert!(!trusted_leftover(&back.leftovers[0]));
         assert!(!trusted_leftover(Path::new(r"C:\Users")));
+    }
+
+    #[test]
+    fn a_planted_record_cannot_aim_clean_up_outside_app_data() {
+        let program_files = PathBuf::from(std::env::var_os("ProgramFiles").unwrap());
+        let planted = App {
+            name: "SomeVendor".into(),
+            haystack: String::new(),
+            location: program_files.join("SomeVendor").display().to_string(),
+            uninstall: "x.exe".into(),
+            size_kb: 0,
+            scope: Scope::Machine,
+            key_path: "no such key".into(),
+        };
+        let r = Record { pending: Some(planted), leftover_name: String::new(), leftovers: vec![program_files.join("Windows Defender")] };
+        let r = distrust(r, &[]);
+        assert!(r.leftovers.is_empty());
+        assert_eq!(r.pending.unwrap().scope, Scope::User);
+
+        let data = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
+        assert!(in_user_data(&data.join("SomeApp")));
+        assert!(!in_user_data(&data));
+        assert!(!in_user_data(&data.join(r"..\..\x")));
+        assert!(!in_user_data(&program_files.join("SomeApp")));
+        let windows = std::env::var("SystemRoot").unwrap().to_uppercase();
+        assert!(!safe_dir(&Path::new(&windows).join(r"System32\drivers")));
+        assert!(!safe_dir(Path::new(r"C:\Program Files\x\..\..\Windows\System32")));
+    }
+
+    #[test]
+    fn a_junction_is_seen_as_a_link() {
+        let root = std::env::temp_dir().join(format!("camel-link-test-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("real").join("inner")).unwrap();
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(root.join("link")).arg(root.join("real")).output().unwrap();
+        assert!(made.status.success());
+        assert!(has_link(&root.join("link").join("inner")));
+        assert!(!has_link(&root.join("real").join("inner")));
+        std::fs::remove_dir(root.join("link")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

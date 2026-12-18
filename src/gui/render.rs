@@ -8,13 +8,13 @@ use super::paint::{Entry, Mesh, Radius, Shape, Stroke, StrokeKind, stroke_polyli
 use super::text::hsla;
 use ecolor::Color32;
 use emath::{Pos2, Rect};
-use gpui::{App, BorderStyle, Bounds, ContentMask, Path, Pixels, Window, point, px, quad, size};
+use gpui_kit::{App, BorderStyle, Bounds, ContentMask, Path, PathBuilder, Pixels, Window, point, px, quad, size};
 
 fn bounds(r: Rect) -> Bounds<Pixels> {
     Bounds { origin: point(px(r.min.x), px(r.min.y)), size: size(px(r.width().max(0.0)), px(r.height().max(0.0))) }
 }
 
-fn pt(p: Pos2) -> gpui::Point<Pixels> {
+fn pt(p: Pos2) -> gpui_kit::Point<Pixels> {
     point(px(p.x), px(p.y))
 }
 
@@ -65,7 +65,7 @@ fn shape_into(shape: Shape, window: &mut Window, cx: &mut App) {
         Shape::Text { pos, galley } => galley.paint(pos, window, cx),
         Shape::Mesh(mesh) => mesh_into(mesh, window),
         Shape::Image { rect, radius, tex, tint } => {
-            let _ = window.paint_image(bounds(rect), gpui::Corners::all(px(radius.0)), tex.inner(), 0, false);
+            let _ = window.paint_image(bounds(rect), bounds(rect), gpui_kit::Corners::all(px(radius.0)), tex.inner(), 0, false);
             // GPUI cannot tint an image, so a fade is drawn as the black body showing through on top. The art only
             // ever sits on the near-black notch, so this matches what tinting towards transparent looked like.
             // shortcut: a tint that is not a plain white fade would be wrong; none of the pages use one.
@@ -90,22 +90,18 @@ fn recolor(shape: Shape, color: Color32) -> Shape {
     }
 }
 
-/// A polygon as a triangle fan from its first point. GPUI's `line_to` already fans from the path's start, so this is
-/// just the walk; like egui's `convex_polygon`, it is only right for convex shapes, which is all the pages draw.
-fn fan(points: &[Pos2]) -> Option<Path<Pixels>> {
-    let mut path = Path::new(pt(*points.first()?));
-    for p in &points[1..] {
-        path.line_to(pt(*p));
-    }
-    path.line_to(pt(points[0]));
-    Some(path)
+/// A filled polygon. GPUI fills any closed outline by winding, so concave shapes are right too.
+fn fan(points: &[Pos2]) -> Option<Path> {
+    let mut path = PathBuilder::fill();
+    path.add_polygon(&points.iter().map(|p| pt(*p)).collect::<Vec<_>>(), true);
+    path.build().ok()
 }
 
 /// Triangles grouped by colour, so a mesh needs one path per colour instead of one per triangle. The colour of a
 /// triangle is the mean of its corners: exact for the flat-filled meshes Camel draws.
 fn mesh_into(mesh: Mesh, window: &mut Window) {
-    let mut groups: Vec<(Color32, Path<Pixels>)> = Vec::new();
-    for tri in mesh.indices.chunks_exact(3) {
+    let mut groups: Vec<(Color32, PathBuilder)> = Vec::new();
+    for tri in mesh.indices.as_chunks::<3>().0.iter() {
         let Some(v) = tri.iter().map(|i| mesh.vertices.get(*i as usize).copied()).collect::<Option<Vec<_>>>() else {
             continue;
         };
@@ -113,18 +109,20 @@ fn mesh_into(mesh: Mesh, window: &mut Window) {
         if color.a() == 0 {
             continue;
         }
-        let st = (point(0., 1.), point(0., 1.), point(0., 1.));
+        let tri = [pt(v[0].0), pt(v[1].0), pt(v[2].0)];
         match groups.iter_mut().find(|(c, _)| *c == color) {
-            Some((_, path)) => path.push_triangle((pt(v[0].0), pt(v[1].0), pt(v[2].0)), st),
+            Some((_, path)) => path.add_polygon(&tri, true),
             None => {
-                let mut path = Path::new(pt(v[0].0));
-                path.push_triangle((pt(v[0].0), pt(v[1].0), pt(v[2].0)), st);
+                let mut path = PathBuilder::fill();
+                path.add_polygon(&tri, true);
                 groups.push((color, path));
             }
         }
     }
     for (color, path) in groups {
-        window.paint_path(path, hsla(color));
+        if let Ok(path) = path.build() {
+            window.paint_path(path, hsla(color));
+        }
     }
 }
 

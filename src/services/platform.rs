@@ -14,6 +14,53 @@ pub(crate) fn system_tool(name: &str) -> PathBuf {
     root.join("System32").join(name)
 }
 
+/// Opens `target` as the signed-in user, without Camel's elevation, by asking the desktop Explorer window to start it
+/// (the documented "ShellWindows -> IShellDispatch2::ShellExecute" route). Fails, and starts nothing, if Explorer is
+/// not running: falling back to a direct start would hand the program administrator rights.
+pub(crate) fn open_unelevated(target: &std::ffi::OsStr, args: &str) -> bool {
+    shell_execute_unelevated(target, args, "open")
+}
+
+/// `open_unelevated` with another verb. With "runas", Explorer asks Windows for the rights, and Windows shows its own
+/// UAC prompt: the program never inherits Camel's elevation.
+pub(crate) fn shell_execute_unelevated(target: &std::ffi::OsStr, args: &str, verb: &str) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IDispatch, IServiceProvider};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Shell::{
+        CSIDL_DESKTOP, IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellWindows, SID_STopLevelBrowser, SVGIO_BACKGROUND, SWC_DESKTOP,
+        SWFO_NEEDDISPATCH, ShellWindows,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    use windows::core::{BSTR, Interface};
+    let target = BSTR::from_wide(&target.encode_wide().collect::<Vec<_>>());
+    let run = || -> windows::core::Result<()> {
+        unsafe {
+            // already initialised on the UI thread (OLE drag and drop) is fine; the result is not needed
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+            let mut hwnd = 0;
+            let desktop = windows.FindWindowSW(&VARIANT::from(CSIDL_DESKTOP as i32), &VARIANT::default(), SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH)?;
+            let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
+            // the view only hands out IDispatch for its background; IShellFolderViewDual is asked of that
+            let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
+            let view: IShellFolderViewDual = background.cast()?;
+            let shell: IShellDispatch2 = view.Application()?.cast()?;
+            // Explorer starts the program, so it needs leave to bring the new window to the front
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            shell.ShellExecute(&target, &VARIANT::from(args), &VARIANT::from(""), &VARIANT::from(verb), &VARIANT::from(1i32))
+        }
+    };
+    run().is_ok()
+}
+
+/// Static imports are covered by `/DEPENDENTLOADFLAG` in build.rs; this does the same for DLLs loaded later, so one
+/// dropped next to camel.exe is never picked up by the elevated process.
+pub(crate) fn load_dlls_from_system32_only() {
+    use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
+    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
 /// Set by the hotkey callback. With an event handler installed the crate's channel stays empty.
 pub(crate) static HOTKEY_PRESSED: AtomicBool = AtomicBool::new(false);
 

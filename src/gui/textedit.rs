@@ -190,7 +190,7 @@ fn next_boundary(s: &str, from: usize, word: bool) -> usize {
     }
     if word {
         let tail = &s[from..];
-        let skip = tail.find(char::is_whitespace).map_or(tail.len(), |i| i);
+        let skip = tail.find(char::is_whitespace).unwrap_or(tail.len());
         let rest = &tail[skip..];
         return from + skip + rest.len() - rest.trim_start().len();
     }

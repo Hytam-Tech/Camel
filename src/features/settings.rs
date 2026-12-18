@@ -22,6 +22,19 @@ pub struct Settings {
     pub key_toasts: bool,
     pub device_toasts: bool,
     pub minimal: bool,
+    /// Camel's dock at the bottom of the screen in place of the Windows taskbar, which is hidden while it is on.
+    pub dock: bool,
+    /// Size of the dock's icons: 0 small, 1 medium, 2 large.
+    pub dock_size: u8,
+    /// The dock slides away until the pointer reaches the bottom edge, and leaves its strip to the windows.
+    pub dock_autohide: bool,
+    /// The dock's status items, each on its own switch.
+    pub dock_volume: bool,
+    pub dock_battery: bool,
+    pub dock_network: bool,
+    pub dock_media: bool,
+    pub dock_weather: bool,
+    pub dock_readings: bool,
     /// Index of the accent colour in `ACCENTS`.
     pub accent: usize,
     /// Show the temperature and humidity of where you are on the Clock page. It contacts a weather service with your
@@ -67,6 +80,15 @@ impl Default for Settings {
             key_toasts: true,
             device_toasts: true,
             minimal: false,
+            dock: false,
+            dock_size: 1,
+            dock_autohide: false,
+            dock_volume: true,
+            dock_battery: true,
+            dock_network: true,
+            dock_media: true,
+            dock_weather: true,
+            dock_readings: false,
             accent: 0,
             weather: true,
             agents: true,
@@ -204,7 +226,7 @@ fn xml_escape(s: &str) -> String {
 /// True when `exe` lives under Program Files, which only administrators can write. Only then may the logon task run
 /// elevated: from a user-writable folder (Downloads), any process could swap the exe or plant a DLL beside it and be
 /// started as administrator at the next logon without a UAC prompt.
-fn admin_only_folder(exe: &Path) -> bool {
+pub(crate) fn admin_only_folder(exe: &Path) -> bool {
     ["ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(std::env::var_os).any(|d| exe.starts_with(d))
 }
 

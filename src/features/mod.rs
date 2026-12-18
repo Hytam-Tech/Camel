@@ -6,6 +6,7 @@ pub(crate) mod channels;
 pub(crate) mod clipboard;
 pub(crate) mod color;
 pub(crate) mod currency;
+pub(crate) mod dock;
 pub(crate) mod focus;
 pub(crate) mod ics;
 pub(crate) mod notes;

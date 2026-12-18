@@ -84,7 +84,7 @@ pub(crate) fn hsv(h: f32, s: f32, v: f32) -> Color32 {
 /// Mean art colour, brightened so it stays readable on black.
 pub(crate) fn accent(a: &media::Art) -> Color32 {
     let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
-    for px in a.rgba.chunks_exact(4).step_by(7) {
+    for px in a.rgba.as_chunks::<4>().0.iter().step_by(7) {
         r += px[0] as u64;
         g += px[1] as u64;
         b += px[2] as u64;
