@@ -3,7 +3,7 @@ name = "camel"
 version = "0.5.2"
 edition = "2024"
 # the UI dependencies need 1.95; older compilers fail with confusing errors
-rust-version = "1.95"
+rust-version = "1.100"
 description = "A notch bar for Windows: media, volume, clock, timer, clipboard, apps and a launcher"
 license = "MIT"
 repository = "https://github.com/Hytam-Tech/Camel"
