@@ -55,6 +55,7 @@ impl Notch {
                 ("Claude Code sessions", &mut s.agents),
             ],
             3 => vec![
+                ("Dock on", &mut s.dock),
                 ("Auto-hide the dock", &mut s.dock_autohide),
                 ("Volume", &mut s.dock_volume),
                 ("Battery", &mut s.dock_battery),
