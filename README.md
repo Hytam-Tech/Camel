@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><b>A Mac-style notch bar for Windows.</b></p>
+<p align="center"><b>A Mac-style notch bar and dock for Windows.</b></p>
 
 <p align="center">
   <a href="https://github.com/Hytam-Tech/Camel/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Hytam-Tech/Camel?color=0a84ff"></a>
@@ -17,6 +17,7 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#features">Features</a> ·
+  <a href="#dock">Dock</a> ·
   <a href="#spotlight-commands">Spotlight</a> ·
   <a href="#plugins">Plugins</a> ·
   <a href="#privacy-and-security">Privacy</a> ·
@@ -27,7 +28,7 @@
 Camel sits at the top center of your screen as a small black pill, hugging the edge with the flared corners of a real
 notch, like the MacBook notch and Dynamic Island. Hover it and it springs open into a compact control center: now playing
 with synced lyrics, per-app volume, clock, focus timer, file shelf, clipboard history, an app manager and a
-Spotlight-style launcher.
+Spotlight-style launcher. It can also replace the Windows taskbar with a [dock](#dock) that magnifies on hover.
 
 - **Small and quiet.** One executable of about 17 MB, written in Rust with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) and [GPUI Kit](https://gpui-kit.com) (DirectX
   backend). It trims its own memory when idle and hides while a fullscreen game or presentation is running.
@@ -88,7 +89,8 @@ page has four groups, chosen with the chips at the top:
 |  | Caps Lock and language | Shows a notice when Caps Lock or the keyboard language changes. |
 |  | Network and audio alerts | Shows a notice when the internet drops or returns and when the default audio output changes (headphones, Bluetooth speakers). |
 |  | CPU and RAM in the notch | Shows the processor and memory use as two small lines beside the cover in the closed notch, which gets a little wider. Off by default. |
-| Dock | Auto-hide the dock | Hides the dock until the pointer reaches the bottom edge of the screen. Off by default. |
+| Dock | Dock on | The same switch as **Replace the taskbar**: turn it off to get the taskbar back. |
+|  | Auto-hide the dock | Hides the dock until the pointer reaches the bottom edge of the screen. Off by default. |
 |  | Volume, Battery, Network, Now playing, Weather, CPU and RAM | Which status items the dock shows. CPU and RAM is off by default. |
 |  | Icon size | Small, medium or large dock icons. |
 
@@ -193,12 +195,13 @@ the bottom centre of the main screen. Maximized windows stop above it. It holds:
 
 - **Start** (opens the real Start menu), then the pinned programs and the running windows, each with its icon. A dot
   under an icon means it is running; a longer bar in the accent colour means it is the window in front. Store apps get
-  their own icon and are grouped by app.
+  their own icon and are grouped by app. Icons grow under the pointer, as on macOS.
 - **Hover** a running program for live previews of its windows: click one to bring it forward, or close it from there.
 - **Click** starts a pinned program, brings its window forward, minimizes it when it is already in front, and steps
   through its windows when it has several. **Middle-click** opens another window. **Drag** a pinned icon onto another
   to reorder the pins. **Right-click** pins or unpins it, opens a new window, opens the file location, runs it as
-  administrator (Windows asks with its own prompt; Camel's rights are never handed on), or closes its windows.
+  administrator (Windows asks with its own prompt; Camel's rights are never handed on), closes its windows,
+  or ends the task (not offered for protected Windows processes).
 - A status cluster: now playing with previous, play and next; the weather; CPU and RAM; the network; the volume
   (scroll over it to change it, click to mute); the battery. Then quick settings (Win+A), notifications (Win+N), the
   clock, and the show-desktop sliver at the far end.
