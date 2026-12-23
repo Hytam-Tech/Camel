@@ -116,6 +116,20 @@ fn read_tail(path: &Path) -> Option<String> {
     Some(text)
 }
 
+/// The running process of a session, from the files Claude Code keeps in `~/.claude/sessions`.
+fn process_of(id: &str) -> Option<u32> {
+    let dir = PathBuf::from(std::env::var_os("USERPROFILE")?).join(".claude").join("sessions");
+    std::fs::read_dir(dir).ok()?.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "json")).find_map(|f| {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(f.path()).ok()?).ok()?;
+        (v.get("sessionId")?.as_str()? == id).then(|| v.get("pid")?.as_u64()?.try_into().ok())?
+    })
+}
+
+/// Brings forward the app the session runs in. False when it is no longer running or has no window.
+pub fn open_app(id: &str) -> bool {
+    process_of(id).is_some_and(crate::taskbar::focus_host_of)
+}
+
 fn projects_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude").join("projects"))
 }

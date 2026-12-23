@@ -257,7 +257,6 @@ pub(crate) struct Notch {
     spot_icons_asked: std::collections::HashSet<PathBuf>,
     spot_icon_tx: std::sync::mpsc::Sender<IconReply>,
     spot_icon_rx: std::sync::mpsc::Receiver<IconReply>,
-    index: spotlight::Index,
     hotkey: Option<Hotkeys>,
     tray: Tray,
     h24: bool,
@@ -323,6 +322,8 @@ impl Notch {
         let downloads = downloads::Service::spawn(settings.downloads);
         let plugins = plugins::Service::spawn(settings.plugins);
         let record = apps::load_record();
+        // read now, so the first search has it
+        spotlight::index();
         let tray = platform::make_tray(settings.minimal);
         let hotkey = Hotkeys::new();
         if settings.spotlight
@@ -392,7 +393,6 @@ impl Notch {
             spot_icons_asked: std::collections::HashSet::new(),
             spot_icon_tx: icon_tx,
             spot_icon_rx: icon_rx,
-            index: spotlight::build_index(),
             hotkey,
             tray,
             h24: system::use_24h(),
@@ -516,8 +516,13 @@ impl Notch {
                     let _ = c.set_text(h.title.clone());
                 }
             }
-            None => spotlight::launch(&h.path),
+            None => spotlight::open(h),
         }
+    }
+
+    fn search_extras(&self) -> spotlight::Extras {
+        let text = |s: &clipboard::Slot| if let clipboard::Item::Text(t) = &s.item { Some(t.clone()) } else { None };
+        spotlight::Extras { awake: self.awake, reminders: self.reminders.list(), clips: self.history.items().iter().filter_map(text).collect() }
     }
 
     fn run_action(&mut self, a: actions::Action) {
@@ -733,6 +738,7 @@ impl Notch {
 
     fn open_spotlight(&mut self, ctx: &egui::Context) {
         self.clip_opened = None;
+        spotlight::index().refresh();
         self.spot = Spot { open: true, opened_at: Some(Instant::now()), ..Spot::default() };
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -787,11 +793,19 @@ impl Notch {
             weather: weather.filter(|_| s.dock_weather).map(|w| (w.temp, w.code)),
             readings: s.dock_readings.then_some((stats.cpu, stats.ram)),
             tray: s.dock_tray,
+            start: s.dock_start,
             info,
+            search: dock_view::wants_search().then(|| self.search_extras()),
         });
-        if let Some(tab) = dock_view::take_page() {
+        if let Some((tab, find)) = dock_view::take_page() {
             self.tab = tab;
+            if let Some(program) = find {
+                (self.apps_query, self.apps_startup, self.apps_scroll) = (program, false, 0);
+            }
             self.force_open_until = Instant::now() + Duration::from_secs(6);
+        }
+        for hit in dock_view::take_hits() {
+            self.run_hit(&hit);
         }
         for cmd in dock_view::take_media_commands() {
             self.media.send(cmd);
@@ -1044,7 +1058,9 @@ impl Notch {
         }
         self.agents_seen.retain(|id, _| now.iter().any(|s| &s.id == id));
         for (title, s) in news {
-            self.show_toast(ToastIcon::Agent, title, shorten(&s.project, 36));
+            let project = shorten(&s.project, 36);
+            dock_view::record_agent(title, &project, &s.id);
+            self.show_toast(ToastIcon::Agent, title, project);
         }
     }
 

@@ -1,7 +1,7 @@
-//! Windows shell icons as RGBA.
+//! What the Windows shell knows about programs: icons as RGBA, names, and the list of Start apps.
 
 use std::ffi::c_void;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW, HGDIOBJ, ReleaseDC,
 };
@@ -58,21 +58,74 @@ pub fn image_rgba(name: &str, px: i32) -> Option<([usize; 2], Vec<u8>)> {
     }
 }
 
+/// Copies a string the shell allocated, and frees it.
+///
+/// # Safety
+/// The pointer must come from a shell call that hands it over.
+unsafe fn take_text(raw: windows::core::Result<windows::core::PWSTR>) -> Option<String> {
+    let raw = raw.ok()?;
+    // SAFETY: the caller's promise; freed once, after the copy.
+    unsafe {
+        let text = raw.to_string();
+        windows::Win32::System::Com::CoTaskMemFree(Some(raw.0.cast()));
+        text.ok()
+    }
+}
+
+pub struct StartApp {
+    pub name: String,
+    /// What follows `shell:AppsFolder\`.
+    pub id: String,
+    /// The program behind it and its arguments; none for a Store app.
+    pub exe: Option<PathBuf>,
+    pub args: String,
+}
+
+/// Everything Windows lists under All apps, Store apps included. Slow (hundreds of ms): not for the UI thread.
+pub fn start_apps() -> Vec<StartApp> {
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    use windows::Win32::UI::Shell::{
+        BHID_EnumItems, IEnumShellItems, IShellItem, IShellItem2, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    };
+    use windows::core::{GUID, Interface, w};
+    // System.Link.TargetParsingPath and System.Link.Arguments
+    const TARGET: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xb9b4b3fc_2b51_4a42_b5d8_324146afcf25), pid: 2 };
+    const ARGUMENTS: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x436f2667_14e2_4feb_b30a_146c53b5b674), pid: 100 };
+    let mut out = Vec::new();
+    // SAFETY: COM calls on interfaces that live here; the strings go through `take_text`.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let items = SHCreateItemFromParsingName::<_, _, IShellItem>(w!("shell:AppsFolder"), None)
+            .and_then(|folder| folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems));
+        let Ok(items) = items else { return out };
+        let mut next = [None];
+        while items.Next(&mut next, None).is_ok()
+            && let Some(item) = next[0].take()
+        {
+            let (Some(name), Some(id)) = (take_text(item.GetDisplayName(SIGDN_NORMALDISPLAY)), take_text(item.GetDisplayName(SIGDN_PARENTRELATIVEPARSING)))
+            else {
+                continue;
+            };
+            let link = item.cast::<IShellItem2>().ok();
+            let read = |key: &PROPERTYKEY| link.as_ref().and_then(|l| take_text(l.GetString(key)));
+            out.push(StartApp { name, id, exe: read(&TARGET).map(PathBuf::from), args: read(&ARGUMENTS).unwrap_or_default() });
+        }
+    }
+    out
+}
+
 /// "Visual Studio Code" rather than "Code". `name` is as for `image_rgba`.
 pub fn display_name(name: &str) -> Option<String> {
     use windows::Win32::Foundation::PROPERTYKEY;
-    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
     use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
     // System.FileDescription
     const DESCRIPTION: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x0cef7d53_fa64_11d1_a203_0000f81fedee), pid: 3 };
-    // SAFETY: the strings the shell returns are copied and then freed once.
     let text = unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let item: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(name), None).ok()?;
-        let raw = if name.starts_with("shell:") { item.GetDisplayName(SIGDN_NORMALDISPLAY) } else { item.GetString(&DESCRIPTION) }.ok()?;
-        let text = raw.to_string();
-        CoTaskMemFree(Some(raw.0.cast()));
-        text.ok()?
+        take_text(if name.starts_with("shell:") { item.GetDisplayName(SIGDN_NORMALDISPLAY) } else { item.GetString(&DESCRIPTION) })?
     };
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     (!text.is_empty()).then_some(text)
@@ -163,6 +216,14 @@ mod tests {
         let cmd = std::env::var("SystemRoot").unwrap() + r"\System32\cmd.exe";
         assert!(super::display_name(&cmd).is_some_and(|n| n.contains(' ')), "the description, not the file name");
         assert_eq!(super::display_name(r"C:\no\such.exe"), None);
+    }
+
+    #[test]
+    fn windows_lists_its_start_apps_by_name_and_id() {
+        let apps = super::start_apps();
+        // Windows Server and CI images have no Store apps, but all have these
+        assert!(!apps.is_empty() && apps.iter().all(|a| !a.id.is_empty()));
+        assert!(apps.iter().any(|a| a.exe.as_ref().is_some_and(|e| e.is_file())), "programs know their file");
     }
 
     #[test]

@@ -10,11 +10,11 @@ mod services;
 // these names keep `crate::media`, `crate::ui` and so on short
 use app::{icons as ui, layout, prelude, widgets};
 use features::{
-    actions, apps, channels, clipboard, color, currency, dock, focus, ics, notes, qr, reminders, secrets, settings, shell_icon, spotlight, worldtime,
+    actions, apps, channels, clipboard, color, currency, dock, focus, ics, notes, qr, reminders, secrets, settings, shell_icon, spotlight, start, worldtime,
 };
 use services::{
     activity, agents, downloads, genie, loopback, lyrics, media, mixer, monitor, ocr, paste, platform, plugins, radios, rates, router, system, taskbar, tokens,
-    tray, update, weather, wifi,
+    tray, update, weather, wifi, winkey,
 };
 
 use app::Notch;

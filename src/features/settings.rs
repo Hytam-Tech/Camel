@@ -34,6 +34,8 @@ pub struct Settings {
     pub dock_weather: bool,
     pub dock_readings: bool,
     pub dock_tray: bool,
+    /// Camel's Start menu behind the dock's Start button and the Windows key, instead of Windows' own.
+    pub dock_start: bool,
     /// Index in `ACCENTS`.
     pub accent: usize,
     /// Sends the rounded location to a weather service, so it can be switched off.
@@ -85,6 +87,7 @@ impl Default for Settings {
             dock_weather: true,
             dock_readings: false,
             dock_tray: true,
+            dock_start: true,
             accent: 0,
             weather: true,
             agents: true,

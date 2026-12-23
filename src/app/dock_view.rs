@@ -1,12 +1,14 @@
 //! The dock that replaces the Windows taskbar, in a window of its own; the notch feeds it a `Feed` every tick.
 
 mod flyouts;
+mod start_menu;
 
 use self::flyouts::{Flyout, Panels, battery_glyph, volume_glyph};
 pub(crate) use self::flyouts::{Info, wants_info};
-pub(in crate::app) use self::flyouts::{record, take_page};
+pub(in crate::app) use self::flyouts::{record, record_agent, take_page};
+pub(in crate::app) use self::start_menu::{take_hits, wants_search};
 use crate::dock::{self, Click, Item, Target};
-use crate::{genie, media, mixer, monitor, shell_icon, taskbar, ui};
+use crate::{genie, media, mixer, monitor, shell_icon, taskbar, ui, winkey};
 use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
@@ -41,7 +43,11 @@ pub(crate) struct Feed {
     /// CPU and memory, in percent.
     pub(crate) readings: Option<(f32, f32)>,
     pub(crate) tray: bool,
+    /// Camel's Start menu instead of Windows' own.
+    pub(crate) start: bool,
     pub(crate) info: Option<Info>,
+    /// Only while the Start menu is open.
+    pub(crate) search: Option<crate::spotlight::Extras>,
 }
 
 static FEED: Mutex<Option<Feed>> = Mutex::new(None);
@@ -101,7 +107,12 @@ gpui_kit::assets::icon_assets!(
         WifiHigh,
         WifiLow,
         WifiZero,
-        EthernetPort
+        EthernetPort,
+        Power,
+        LogOut,
+        Calculator,
+        Trash,
+        Zap
     ]
 );
 
@@ -250,6 +261,7 @@ pub(crate) struct DockView {
     /// The parts of the window that take the pointer, as left, top, right, bottom.
     clip: Vec<[i32; 4]>,
     panels: Panels,
+    start: start_menu::StartMenu,
     tray_host: Option<crate::tray::Host>,
     reserved: Option<(isize, i32)>,
     ticks: u32,
@@ -288,9 +300,26 @@ impl DockView {
         prepare_window(hwnd);
         let ticker = cx.spawn_in(window, async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(100)).await;
-                if this.update_in(cx, |view, window, cx| view.tick(window, cx)).is_err() {
-                    break;
+                let mut timer = std::pin::pin!(cx.background_executor().timer(Duration::from_millis(100)));
+                // the Windows key does not wait for the next tick
+                let pressed = std::future::poll_fn(|task| match winkey::poll(task) {
+                    true => std::task::Poll::Ready(true),
+                    false => timer.as_mut().poll(task).map(|()| false),
+                })
+                .await;
+                let front = this.update_in(cx, |view, window, cx| {
+                    if pressed {
+                        view.start_key(window, cx)
+                    } else {
+                        view.tick(window, cx)
+                    }
+                    view.start.raise.take()
+                });
+                match front {
+                    // only here, where GPUI is not borrowed: Windows messages the dock's own window meanwhile
+                    Ok(Some(h)) => taskbar::raise(h),
+                    Ok(None) => {}
+                    Err(_) => break,
                 }
             }
         });
@@ -336,6 +365,7 @@ impl DockView {
             fitted: (0.0, 0.0, 0, 0),
             clip: Vec::new(),
             panels: Panels::new(cx.focus_handle()),
+            start: start_menu::StartMenu::new(window, cx),
             tray_host: None,
             reserved: None,
             ticks: 0,
@@ -347,6 +377,7 @@ impl DockView {
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let feed = FEED.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default();
         let mut changed = feed != self.feed;
+        let searched_other = feed.search.is_some() && feed.search != self.feed.search;
         let art = |f: &Feed| f.media.as_ref().and_then(|m| m.3.clone());
         if art(&feed) != art(&self.feed) {
             let logo = art(&feed).and_then(|a| render_image((a.size, a.rgba.clone()), a.size[0] as u32));
@@ -368,6 +399,7 @@ impl DockView {
                 self.close_preview();
                 self.tray_host = None;
                 self.online_rx = None;
+                winkey::set(false);
                 taskbar::unreserve(self.hwnd);
                 self.reserved = None;
                 taskbar::restore();
@@ -400,6 +432,7 @@ impl DockView {
             changed |= (online, wired) != (self.online, self.wired);
             (self.online, self.wired) = (online, wired);
         }
+        changed |= self.tick_start(searched_other, window);
         changed |= self.tick_flyout(window, cx);
         let volume = if self.feed.volume { self.master.as_ref().and_then(mixer::Master::read) } else { None };
         changed |= volume != self.volume;
@@ -455,7 +488,8 @@ impl DockView {
             || over_preview
             || (self.shown && self.away < LEAVE_TICKS)
             || taskbar::pointer_at_bottom();
-        self.show(!fullscreen && reveal, window);
+        // the Windows key brings the Start menu up over a full-screen app too
+        self.show(self.panels.open == Some(Flyout::Start) || (!fullscreen && reveal), window);
 
         if self.ticks.is_multiple_of(3) {
             changed |= self.refresh_items();
@@ -615,7 +649,8 @@ impl DockView {
         }];
         if self.panels.open.is_some() {
             let p = self.panels.rect.get();
-            clip.push(if p.size.width > px(0.0) {
+            // a context menu may reach out of the panel
+            clip.push(if p.size.width > px(0.0) && !self.menu_open.get() {
                 let (left, top) = (f32::from(p.origin.x), f32::from(p.origin.y));
                 [phys(left - margin), phys(top - margin), phys(left + f32::from(p.size.width) + margin), phys(top + f32::from(p.size.height) + margin)]
             } else {
@@ -833,7 +868,7 @@ impl DockView {
                         .item(
                             PopupMenuItem::new("Run as administrator")
                                 .icon(Icon::new(Glyph::ShieldCheck))
-                                .on_click(move |_, _, _| taskbar::run_as_admin(&elevated)),
+                                .on_click(move |_, _, _| taskbar::run_as_admin(&elevated, "")),
                         );
                 }
             }
@@ -1150,6 +1185,13 @@ impl Render for DockView {
             cx.notify();
         });
         let follow = cx.listener(|this, e: &MouseMoveEvent, _, cx| this.point_at(e.position.x, cx));
+        let start = Button::new("dock-start")
+            .ghost()
+            .size(rems(slot))
+            .tooltip("Start")
+            .tooltip_placement(Placement::Top)
+            .child(Icon::new(Glyph::LayoutGrid).size(rems(slot * 0.5)).text_color(c.primary));
+        let start = if self.feed.start { self.panel_button(start, Flyout::Start, cx) } else { start.on_click(|_, _, _| taskbar::press_win(None)) };
         let separator = || div().w_px().h(rems(slot * 0.6)).bg(c.border);
         let root = div().size_full().relative().flex().flex_col().justify_end().items_center().pb_1();
         root.track_focus(&self.panels.focus)
@@ -1172,15 +1214,7 @@ impl Render for DockView {
                     // a layer behind the icons: GPUI draws a border over children, which would cut through magnified icons
                     .child(div().absolute().top_0().left_0().size_full().rounded(radius).border_1().border_color(c.border).bg(c.surface).shadow_lg())
                     .child(canvas(move |b, _, _| bar.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
-                    .child(
-                        Button::new("dock-start")
-                            .ghost()
-                            .size(rems(slot))
-                            .tooltip("Start")
-                            .tooltip_placement(Placement::Top)
-                            .child(Icon::new(Glyph::LayoutGrid).size(rems(slot * 0.5)).text_color(c.primary))
-                            .on_click(|_, _, _| taskbar::press_win(None)),
-                    )
+                    .child(start)
                     .child(separator())
                     // a fixed height, so magnified icons grow upward out of the bar
                     .child(h_flex().h(rems(slot)).items_end().gap_0p5().children(items))

@@ -4,6 +4,16 @@ use crate::app::Notch;
 use crate::prelude::*;
 use crate::{actions, spotlight};
 
+/// Twice the size it is drawn at.
+const SPOT_ICON_PX: i32 = 52;
+
+/// The shell may answer with a larger picture, which would come out jagged.
+fn shrink((size, rgba): ([usize; 2], Vec<u8>)) -> Option<([usize; 2], Vec<u8>)> {
+    let full = image::RgbaImage::from_raw(size[0] as u32, size[1] as u32, rgba)?;
+    let side = SPOT_ICON_PX as u32;
+    Some(([side as usize; 2], image::imageops::resize(&full, side, side, image::imageops::FilterType::Triangle).into_raw()))
+}
+
 impl Notch {
     /// On a worker thread: the shell takes up to hundreds of ms for a `.lnk`. Failures are cached as `None`.
     fn spot_icon(&mut self, ctx: &egui::Context, path: &std::path::Path) {
@@ -17,7 +27,9 @@ impl Notch {
         if !self.spot_icons.contains_key(path) && self.spot_icons_asked.insert(path.to_path_buf()) {
             let (tx, path) = (self.spot_icon_tx.clone(), path.to_path_buf());
             std::thread::spawn(move || {
-                let _ = tx.send((path.clone(), crate::shell_icon::icon_rgba(&path)));
+                // a Start app has no file to ask about
+                let start_app = || crate::shell_icon::image_rgba(&path.to_string_lossy(), SPOT_ICON_PX).and_then(shrink);
+                let _ = tx.send((path.clone(), crate::shell_icon::icon_rgba(&path).or_else(start_app)));
             });
         }
     }
@@ -71,9 +83,8 @@ impl Notch {
         let typed = query != self.spot.query;
         if typed || self.spot.rates_version != crate::rates::version() {
             self.spot.rates_version = crate::rates::version();
-            let clips: Vec<&str> =
-                self.history.items().iter().filter_map(|s| if let crate::clipboard::Item::Text(t) = &s.item { Some(t.as_str()) } else { None }).collect();
-            self.spot.hits = spotlight::search(&self.index, &query, self.awake, &self.reminders.list(), &clips);
+            let extras = self.search_extras();
+            self.spot.hits = crate::start::with(|store| spotlight::search(spotlight::index(), &query, &extras, store, 5));
             if typed {
                 self.spot.armed = None;
                 self.spot.sel = 0;
@@ -112,6 +123,7 @@ impl Notch {
                 let (bg, glyph): (Color32, fn(&egui::Painter, egui::Pos2, Color32)) = match h.kind {
                     spotlight::Kind::Calc => (ORANGE, ui::icon_calc),
                     spotlight::Kind::App => (accent_color(), ui::icon_app),
+                    spotlight::Kind::Setting => (Color32::from_gray(99), ui::icon_gear),
                     spotlight::Kind::File => (Color32::from_gray(99), ui::icon_file),
                     spotlight::Kind::Web => (GREEN, ui::icon_search),
                     spotlight::Kind::Action => h.action.as_ref().map_or((Color32::from_gray(99), ui::icon_close), action_style),
@@ -131,6 +143,7 @@ impl Notch {
             let kind = match h.kind {
                 spotlight::Kind::Calc => "Copy result",
                 spotlight::Kind::App => "Application",
+                spotlight::Kind::Setting => "Setting",
                 spotlight::Kind::File => "File",
                 spotlight::Kind::Web => "Web",
                 spotlight::Kind::Action => {

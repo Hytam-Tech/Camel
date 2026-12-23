@@ -55,6 +55,7 @@ impl Notch {
             ],
             3 => vec![
                 ("Dock on", &mut s.dock),
+                ("Camel Start menu", &mut s.dock_start),
                 ("Auto-hide the dock", &mut s.dock_autohide),
                 ("Volume", &mut s.dock_volume),
                 ("Battery", &mut s.dock_battery),

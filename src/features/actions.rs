@@ -157,6 +157,12 @@ fn keyword_match(q: &str) -> Option<&'static str> {
     KEYWORDS.iter().find(|(_, words)| words.iter().any(|w| *w == q || (q.len() >= 3 && w.starts_with(q)))).map(|(k, _)| *k)
 }
 
+/// Only the beginning of an action's name, which may as well be the beginning of an app's.
+pub fn half_typed(query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    keyword_match(&q).is_some() && !KEYWORDS.iter().any(|(_, words)| words.contains(&q.as_str()))
+}
+
 /// `awake` is the current keep-awake state, so the row can say "off".
 pub fn suggest(query: &str, awake: bool, pending: &[crate::reminders::Reminder]) -> Vec<Suggestion> {
     let q = query.trim().to_lowercase();

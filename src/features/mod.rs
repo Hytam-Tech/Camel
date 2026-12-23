@@ -16,4 +16,5 @@ pub(crate) mod secrets;
 pub(crate) mod settings;
 pub(crate) mod shell_icon;
 pub(crate) mod spotlight;
+pub(crate) mod start;
 pub(crate) mod worldtime;

@@ -63,7 +63,8 @@ task with `schtasks /Delete /TN Camel /F`.
   - **System**: Controls, Stats, Apps
 - **Scroll** over the tab row to step through all the pages.
 - **Scroll sideways** on the media page to skip tracks. **Middle-click** toggles play and pause.
-- **Alt+Space** opens Spotlight. **Alt+Shift+V** opens the clipboard list.
+- **Alt+Space** opens Spotlight. **Alt+Shift+V** opens the clipboard list. With the dock on, the **Windows key** opens
+  Camel's [Start menu](#start-menu).
 - **Gear icon** opens settings. Quit lives there and in the tray menu.
 
 Settings are saved to `%APPDATA%\Camel\settings.json`. Everything is on by default except **Start with Windows**, **Replace the taskbar** and **CPU and RAM in the notch**. The Settings
@@ -90,6 +91,7 @@ page has four groups, chosen with the chips at the top:
 |  | Network and audio alerts | Shows a notice when the internet drops or returns and when the default audio output changes (headphones, Bluetooth speakers). |
 |  | CPU and RAM in the notch | Shows the processor and memory use as two small lines beside the cover in the closed notch, which gets a little wider. Off by default. |
 | Dock | Dock on | The same switch as **Replace the taskbar**: turn it off to get the taskbar back. |
+|  | Camel Start menu | The Start button and the Windows key open Camel's [Start menu](#start-menu). Off gives both back to Windows' own. |
 |  | Auto-hide the dock | Hides the dock until the pointer reaches the bottom edge of the screen. Off by default. |
 |  | Volume, Battery, Network, Tray icons, Now playing, Weather, CPU and RAM | Which status items the dock shows. CPU and RAM is off by default. |
 |  | Icon size | Small, medium or large dock icons. |
@@ -100,7 +102,7 @@ page has four groups, chosen with the chips at the top:
 |---|---|
 | **Now playing** | Title, artist, album art, seek bar and transport controls for any app that uses Windows media controls (Spotify, browsers, players), with synced lyrics from [lrclib.net](https://lrclib.net) in a scrolling, Spotify-style view. |
 | **Shelf** | Drag files onto the notch to park them, click to open, right-click to remove. |
-| **Agents** | The Claude Code sessions of the last two hours: project, title, and whether each is working, needs you or is done. Click a row to open its folder. A line at the bottom adds up the tokens Claude Code used today (input without the cached re-reads, and output; sub-agents are not counted). A toast tells you when a working session finishes or stops to ask. The state is a guess from the last transcript entry, so a long-running tool can show as "Needs you". Below the sessions, a heatmap shows the last 31 weeks, one cell per day: the colour is the AI you used most that day (Claude orange, OpenAI green, Gemini blue, any other purple) and the strength is how much, in four steps relative to your other days. Hover a day for the tokens of each AI. It counts Claude Code (sub-agents included), Codex and Gemini CLI, and goes by the model name, so a tool pointed at another provider gets that provider's colour. |
+| **Agents** | The Claude Code sessions of the last two hours: project, title, and whether each is working, needs you or is done. Click a row, or its notification in the dock, to bring forward the terminal or editor the session runs in; a session that has ended opens its folder instead. A line at the bottom adds up the tokens Claude Code used today (input without the cached re-reads, and output; sub-agents are not counted). A toast tells you when a working session finishes or stops to ask. The state is a guess from the last transcript entry, so a long-running tool can show as "Needs you". Below the sessions, a heatmap shows the last 31 weeks, one cell per day: the colour is the AI you used most that day (Claude orange, OpenAI green, Gemini blue, any other purple) and the strength is how much, in four steps relative to your other days. Hover a day for the tokens of each AI. It counts Claude Code (sub-agents included), Codex and Gemini CLI, and goes by the model name, so a tool pointed at another provider gets that provider's colour. |
 | **Clipboard history** | The last 200 things you copied, text and pictures, with a search field. **Alt+Shift+V** opens it from anywhere. Click a row, or press Enter or Ctrl+1 to Ctrl+9, to paste it into the app you were in; right-click to remove, hover to pin. Passwords, keys and card numbers are hidden in the list. Hover a picture and click **Text** to copy the text in it, read by the OCR that comes with Windows (on this PC, nothing is sent; it needs an OCR language pack for your language). Kept in memory only. |
 | **Clock** | Time, date and the whole month, with today marked. It follows the Windows 12 or 24-hour setting. The notch grows by 14 px in months that need six rows. |
 | **Focus timer** | A countdown with a progress ring and a length you set yourself, from 1 second to 3 hours. The time left shows in the closed pill, with a ring beside it. Optional rounds run focus and breaks on their own. |
@@ -204,7 +206,7 @@ no update request unless you ask.
 With **Settings › General › Replace the taskbar** on, the Windows taskbar is hidden on every screen and a dock floats at
 the bottom centre of the main screen. Maximized windows stop above it. It holds:
 
-- **Start** (opens the real Start menu), then the pinned programs and the running windows, each with its icon. A dot
+- **Start** (opens Camel's [Start menu](#start-menu), or Windows' own when that is switched off), then the pinned programs and the running windows, each with its icon. A dot
   under an icon means it is running; a longer bar in the accent colour means it is the window in front. Store apps get
   their own icon and are grouped by app. Icons grow under the pointer, as on macOS.
 - **Hover** an icon for the program's name above it, and a running program for live previews of its windows too: click one to bring it forward, or close it from there.
@@ -268,11 +270,36 @@ As a last resort, restart Explorer and switch off **Automatically hide the taskb
 The dock does not show jump lists, sits on the main screen only, and has no keyboard navigation of its
 own. A suspended Store app's window has no app id to read, so it shows as a plain window until it runs again.
 
+### Start menu
+
+With the dock on, the Start button and the **Windows key** open Camel's own Start menu. Type right away: it is the same
+search as Alt+Space, with the [same commands](#spotlight-commands) and more rows. Before you type, it shows your pinned
+apps, the ones you used last, and everything Windows lists under All apps, Store apps included. The power button at the
+bottom locks, sleeps, signs out, restarts or shuts down; the last three ask for a second click.
+
+| Key or click | Does |
+|---|---|
+| Arrows, Enter | Choose and open. While you type, left and right move in the text. |
+| Ctrl+Shift+Enter | Runs the chosen program as administrator; Windows asks with its own prompt. |
+| Esc, the Windows key, or a click elsewhere | Closes it. Esc and the Windows key put you back in the window you were in. |
+| Right-click an app | Pin to Start or to the dock, open the file location, run as administrator, uninstall (on Camel's Apps page, or in the Windows settings for a Store app). |
+
+The first pins are a few Windows apps; Camel cannot read the ones from Windows' own Start menu. Pins and how often each app
+was opened are saved to `%APPDATA%\Camel\start.json`.
+
+**The Windows key.** Only a press on its own opens the menu. Combinations such as Win+E, Win+D, Win+L, Win+V and Win+Shift+S
+go to Windows as always, because Camel holds no key back: when the key comes up alone, it adds a press of a key that does
+not exist, which makes Windows leave its own menu shut. If a program that runs as administrator is in front and Camel does
+not, Windows does not let Camel see the key, and its own Start menu opens.
+
 ## Spotlight commands
 
 Type a few letters and press Enter. Actions that can lose work show a red row and need a second Enter. Anything else you
-type searches Start Menu apps and files in Desktop, Documents and Downloads, and the last row opens a link or searches the
-web with DuckDuckGo.
+type searches the installed apps (Store apps too), pages of the Windows settings, and files in Desktop, Documents and
+Downloads, and the last row opens a link or searches the web with DuckDuckGo, in a private window when the default browser is Firefox, Zen, Chrome, Edge, Brave, Vivaldi or Opera.
+
+Apps whose name, or a word in it, begins with what you typed come first, and the ones you open often rise. Initials work
+too: `vsc` finds Visual Studio Code. The words may come in any order. Typing errors are not corrected.
 
 | Type | Does |
 |---|---|
@@ -367,6 +394,10 @@ Lyrics, weather and update checks can each be switched off, and the exchange rat
 **Local data.** Clipboard history lives in memory and disappears when Camel quits; the secrets it hides on screen are in
 that memory too. Turn **Clipboard history** off and
 Camel stops reading the clipboard altogether. Settings, notes and the uninstall record live in `%APPDATA%\Camel`.
+So does `start.json`: the Start menu's pins, and for each app you opened from it or from Spotlight, how many times and when
+last. What you typed is not kept. To hear the Windows key, Camel uses a keyboard hook, only while the dock and **Camel
+Start menu** are both on. It remembers one thing, whether the Windows key is down with no other key pressed since, and
+records and sends nothing.
 
 **Apps.** The Apps tab reads the registry and the file system on your machine and sends nothing anywhere. Leftover cleanup
 only offers folders named exactly like the program (or its install folder) under the usual data locations, never registry
@@ -462,6 +493,7 @@ src/app/                     the notch window
     spotlight_view.rs        Spotlight panel
     dock_view.rs             the dock that replaces the taskbar, in its own window, built with GPUI Kit
     dock_view/flyouts.rs     its panels: calendar, notifications, sound, network, system, tray icons
+    dock_view/start_menu.rs  the Start menu panel
     pages/                   one file per page: media, mixer, clock, timer, tasks, controls, stats, shelf, clipboard, apps, settings
     layout.rs                golden-ratio and Fibonacci layout tokens, with tests
     widgets.rs               small drawing and input helpers
@@ -479,6 +511,7 @@ src/services/                what talks to Windows or the network
     genie.rs                 windows shrinking into and growing out of their dock icon
     taskbar.rs               hiding and restoring the Windows taskbar, the dock's screen strip, window list
     tray.rs  wifi.rs         the programs' tray icons, received in the taskbar's place; Wi-Fi networks and saved profiles
+    winkey.rs                the Windows key on its own, for the Start menu
 src/features/                logic that needs no window
     actions.rs  spotlight.rs Spotlight actions and search, calculator, unit conversion
     channels.rs              mixer channels: which app belongs where
@@ -489,6 +522,7 @@ src/features/                logic that needs no window
     currency.rs              money questions: reading amounts, converting, formatting
     settings.rs              settings file and autostart
     dock.rs                  which windows the dock shows, pins, what a click does
+    start.rs                 the Start menu's pins, how often apps are used, arrow keys
 ```
 
 ## Design rules

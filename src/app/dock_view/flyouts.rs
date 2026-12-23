@@ -16,13 +16,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 /// Room above the bar for the tallest panel, in rems.
-pub(super) const ROOM: f32 = 31.5;
+pub(super) const ROOM: f32 = start_menu::PANEL_H + 1.5;
 const PANEL_H: f32 = 30.0;
 const PANEL_W: f32 = 20.0;
 const MAX_NOTICES: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Flyout {
+    Start,
     Calendar,
     Notices,
     Sound,
@@ -80,6 +81,8 @@ struct Notice {
     title: String,
     body: String,
     at: chrono::DateTime<Local>,
+    /// The Claude Code session it is about.
+    session: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -107,9 +110,14 @@ fn source(icon: ToastIcon, title: &str, body: &str) -> Source {
     }
 }
 
-static PAGES: Mutex<Vec<Tab>> = Mutex::new(Vec::new());
+/// A page of the notch to open, and the program to look for on it.
+static PAGES: Mutex<Vec<(Tab, Option<String>)>> = Mutex::new(Vec::new());
 
-pub(in crate::app) fn take_page() -> Option<Tab> {
+pub(super) fn open_page(tab: Tab, find: Option<String>) {
+    PAGES.lock().unwrap_or_else(PoisonError::into_inner).push((tab, find));
+}
+
+pub(in crate::app) fn take_page() -> Option<(Tab, Option<String>)> {
     PAGES.lock().unwrap_or_else(PoisonError::into_inner).drain(..).next_back()
 }
 
@@ -117,10 +125,18 @@ static NOTICES: Mutex<Log<Notice>> = Mutex::new(Log::new());
 
 /// Copied text is left out: it must not outlive the clipboard history the user can clear.
 pub(in crate::app) fn record(icon: ToastIcon, title: &str, body: &str) {
-    if matches!(icon, ToastIcon::Keyboard | ToastIcon::Clipboard) {
-        return;
+    // agent notices are recorded with their session
+    if !matches!(icon, ToastIcon::Keyboard | ToastIcon::Clipboard | ToastIcon::Agent) {
+        push(icon, title, body, None);
     }
-    let notice = Notice { icon, title: title.to_owned(), body: body.to_owned(), at: Local::now() };
+}
+
+pub(in crate::app) fn record_agent(title: &str, body: &str, session: &str) {
+    push(ToastIcon::Agent, title, body, Some(session.to_owned()));
+}
+
+fn push(icon: ToastIcon, title: &str, body: &str, session: Option<String>) {
+    let notice = Notice { icon, title: title.to_owned(), body: body.to_owned(), at: Local::now(), session };
     NOTICES.lock().unwrap_or_else(PoisonError::into_inner).push(notice);
 }
 
@@ -130,7 +146,7 @@ pub(super) struct Panels {
     pub(super) rect: Rc<Cell<Bounds<Pixels>>>,
     pub(super) focus: FocusHandle,
     /// Another window coming forward closes the panel.
-    front: isize,
+    pub(super) front: isize,
     pub(super) unread: usize,
     /// The first of the month shown, and the weekday its rows start on (Monday = 0).
     month: NaiveDate,
@@ -234,12 +250,22 @@ impl DockView {
 
     /// Only for input handlers: anywhere else, bringing the window forward re-enters GPUI while it is borrowed.
     fn open_flyout(&mut self, which: Flyout, window: &mut Window, cx: &mut Context<Self>) {
+        self.prepare_flyout(which, window, cx);
+        taskbar::bring_front(self.hwnd);
+        self.panels.front = taskbar::front();
+    }
+
+    /// Everything but the keyboard, which the window only gets by coming to the front.
+    pub(super) fn prepare_flyout(&mut self, which: Flyout, window: &mut Window, cx: &mut Context<Self>) {
         // DWM would draw the live previews over the panel
         self.close_preview();
         self.close_flyout();
         let p = &mut self.panels;
         p.open = Some(which);
+        // for Escape; GPUI's `activate_window` types a key to get its way
+        window.focus(&p.focus, cx);
         match which {
+            Flyout::Start => self.open_start(window, cx),
             Flyout::Calendar => (p.month, p.week_start) = (Local::now().date_naive(), system::first_weekday()),
             Flyout::Notices => {}
             Flyout::Sound => self.read_sound(window, cx),
@@ -252,9 +278,6 @@ impl DockView {
             Flyout::System => WANTS_INFO.store(true, Ordering::Relaxed),
             Flyout::Tray => drop(self.read_tray(window)),
         }
-        // for Escape; GPUI's `activate_window` types a key to get its way
-        window.focus(&self.panels.focus, cx);
-        taskbar::bring_front(self.hwnd);
         self.panels.front = taskbar::front();
         cx.notify();
     }
@@ -269,6 +292,7 @@ impl DockView {
             r.unwatch();
         }
         WANTS_INFO.store(false, Ordering::Relaxed);
+        start_menu::closed();
     }
 
     /// Also gives the keyboard back to the window the user was in.
@@ -319,6 +343,7 @@ impl DockView {
                 (p.networks, p.radio) = (networks, radio);
             }
             Flyout::Tray => changed |= self.read_tray(window),
+            Flyout::Start => self.keep_start_focused(window, cx),
             Flyout::Calendar | Flyout::Notices | Flyout::System => {}
         }
         changed
@@ -417,6 +442,7 @@ impl DockView {
     pub(super) fn flyout(&self, window: &Window, c: Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
         let open = self.panels.open?;
         let body = match open {
+            Flyout::Start => self.start_menu(c, cx),
             Flyout::Calendar => self.calendar(c, cx),
             Flyout::Notices => self.notices(c, cx),
             Flyout::Sound => self.sound(c, cx),
@@ -428,14 +454,19 @@ impl DockView {
         let right = view.width - (bar.origin.x + bar.size.width);
         let bottom = view.height - bar.origin.y + px(f32::from(window.rem_size()) * 0.5);
         let rect = self.panels.rect.clone();
+        let rem = f32::from(window.rem_size());
+        let panel = div().id("dock-flyout").absolute().bottom(bottom);
+        let panel = if open == Flyout::Start {
+            let width = start_menu::PANEL_W * rem;
+            let middle = f32::from(bar.origin.x) + f32::from(bar.size.width) / 2.0;
+            // on a small screen less than it asks for: the gap below it, and the window's margin above
+            let room = f32::from(bar.origin.y) - rem;
+            panel.left(px(centred(middle, width, f32::from(view.width), rem * 0.5))).w(px(width)).h(px((start_menu::PANEL_H * rem).min(room)))
+        } else {
+            panel.right(right).w(rems(PANEL_W)).max_h(rems(PANEL_H))
+        };
         Some(
-            div()
-                .id("dock-flyout")
-                .absolute()
-                .right(right)
-                .bottom(bottom)
-                .w(rems(PANEL_W))
-                .max_h(rems(PANEL_H))
+            panel
                 .p_3()
                 .occlude()
                 .rounded(cx.theme().radius_lg)
@@ -517,12 +548,22 @@ impl DockView {
         });
         let rows = log.entries.iter().enumerate().map(|(i, n)| {
             let from = source(n.icon, &n.title, &n.body);
+            let session = n.session.clone();
             h_flex()
                 .id(("dock-notice", i))
                 .cursor_pointer()
                 .rounded(cx.theme().radius)
                 .hover(|d| d.bg(c.muted.opacity(0.15)))
-                .on_click(cx.listener(move |v, _, window, cx| v.go_to(from, window, cx)))
+                .on_click(cx.listener(move |v, _, window, cx| match &session {
+                    Some(id) => {
+                        // the panel first: closing it brings the previous window forward
+                        v.dismiss_flyout(cx);
+                        if !crate::agents::open_app(id) {
+                            v.go_to(from, window, cx);
+                        }
+                    }
+                    None => v.go_to(from, window, cx),
+                }))
                 .gap_2()
                 .items_start()
                 .child(Icon::new(notice_glyph(n.icon)).size_4().mt_0p5().text_color(c.primary))
@@ -547,7 +588,7 @@ impl DockView {
             Source::Panel(which) => self.open_flyout(which, window, cx),
             Source::Page(tab) => {
                 self.dismiss_flyout(cx);
-                PAGES.lock().unwrap_or_else(PoisonError::into_inner).push(tab);
+                open_page(tab, None);
             }
             Source::Downloads => {
                 self.dismiss_flyout(cx);
@@ -838,15 +879,15 @@ impl DockView {
     }
 }
 
-fn heading(title: &'static str) -> gpui_kit::Div {
+pub(super) fn heading(title: &'static str) -> gpui_kit::Div {
     h_flex().gap_2().items_center().child(div().flex_1().text_base().child(title))
 }
 
-fn caption(c: Colors, text: &'static str) -> gpui_kit::Div {
+pub(super) fn caption(c: Colors, text: &'static str) -> gpui_kit::Div {
     div().mt_1().text_xs().text_color(c.muted).child(text)
 }
 
-fn note(c: Colors, text: impl Into<SharedString>) -> gpui_kit::Div {
+pub(super) fn note(c: Colors, text: impl Into<SharedString>) -> gpui_kit::Div {
     div().text_color(c.muted).child(text.into())
 }
 

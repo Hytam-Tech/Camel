@@ -142,11 +142,12 @@ impl Notch {
             if over(ui, row) {
                 p.rect_filled(row, 8.0, fade(fill(18), a));
             }
-            if let Some(folder) = &s.folder {
-                let resp = hit(ui, &format!("agent{slot}"), row).on_hover_text(format!("Open {}", folder.display()));
-                if resp.clicked() {
-                    crate::spotlight::launch(folder);
-                }
+            let resp = hit(ui, &format!("agent{slot}"), row).on_hover_text("Go to the app it runs in");
+            if resp.clicked()
+                && !crate::agents::open_app(&s.id)
+                && let Some(folder) = &s.folder
+            {
+                crate::spotlight::launch(folder);
             }
             let (color, label) = match s.status {
                 Status::Working => (accent_color(), "Working"),

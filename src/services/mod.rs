@@ -23,3 +23,4 @@ pub(crate) mod tray;
 pub(crate) mod update;
 pub(crate) mod weather;
 pub(crate) mod wifi;
+pub(crate) mod winkey;

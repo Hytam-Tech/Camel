@@ -1,6 +1,7 @@
 //! The Windows taskbar while the dock replaces it; its setting is saved to disk first, so any later run can give it back.
 
 use crate::dock::WinInfo;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
@@ -322,6 +323,55 @@ pub fn minimized(h: isize) -> bool {
     unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd(h)) }.as_bool()
 }
 
+/// Each process's parent and program name.
+fn process_tree() -> HashMap<u32, (u32, String)> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    let mut tree = HashMap::new();
+    // SAFETY: the snapshot is closed here; the entry is a live out-value with its size set.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return tree };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snapshot, &mut e);
+        while more.is_ok() {
+            let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            tree.insert(e.th32ProcessID, (e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase()));
+            more = Process32NextW(snapshot, &mut e);
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    tree
+}
+
+/// `pid` and the processes that started it, up to the desktop.
+fn lineage(tree: &HashMap<u32, (u32, String)>, mut pid: u32) -> Vec<u32> {
+    let mut out = Vec::new();
+    // a reused parent id can make a loop
+    while let Some((parent, name)) = tree.get(&pid)
+        && name != "explorer.exe"
+        && !out.contains(&pid)
+    {
+        out.push(pid);
+        pid = *parent;
+    }
+    out
+}
+
+/// Brings forward the window of the app (terminal or editor) that a Claude Code process runs in.
+pub fn focus_host_of(pid: u32) -> bool {
+    let tree = process_tree();
+    // the id may have been given to another program since it was written down
+    if !tree.get(&pid).is_some_and(|(_, name)| name == "claude.exe" || name == "node.exe") {
+        return false;
+    }
+    let windows: Vec<(u32, isize)> = windows().iter().filter(|w| w.visible).map(|w| (pid_of(hwnd(w.hwnd)), w.hwnd)).collect();
+    let found = lineage(&tree, pid).into_iter().find_map(|p| windows.iter().find(|(owner, _)| *owner == p));
+    if let Some((_, h)) = found {
+        focus(*h);
+    }
+    found.is_some()
+}
+
 /// Windows only lets the process that had the last input do this.
 pub fn focus(h: isize) {
     use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SetForegroundWindow, ShowWindowAsync};
@@ -345,6 +395,14 @@ pub fn bring_front(h: isize) {
         // SAFETY: Windows checks the handle.
         let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd(h)) };
     }
+}
+
+/// `bring_front` for the Windows key, which was not typed into Camel: an empty mouse event makes Camel the last to have had input.
+pub fn raise(h: isize) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+    // SAFETY: all zeros is a mouse event that moves and presses nothing.
+    unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32) };
+    bring_front(h);
 }
 
 pub fn minimize(h: isize) {
@@ -398,9 +456,9 @@ pub fn open_location(exe: &std::path::Path) {
 }
 
 /// Through Explorer, so Windows shows its own UAC prompt instead of the program inheriting Camel's rights.
-pub fn run_as_admin(target: &std::path::Path) {
-    let target = target.as_os_str().to_owned();
-    std::thread::spawn(move || crate::platform::shell_execute_unelevated(&target, "", "runas"));
+pub fn run_as_admin(target: &std::path::Path, args: &str) {
+    let (target, args) = (target.as_os_str().to_owned(), args.to_owned());
+    std::thread::spawn(move || crate::platform::shell_execute_unelevated(&target, &args, "runas"));
 }
 
 pub fn launch(target: &crate::dock::Target) {
@@ -496,5 +554,15 @@ mod end_task_tests {
             assert!(!super::endable(exe), "{exe}");
         }
         assert!(super::endable(r"C:\Program Files\Mozilla Firefox\firefox.exe"));
+    }
+}
+
+#[cfg(test)]
+mod lineage_tests {
+    #[test]
+    fn a_session_is_followed_up_to_the_app_but_not_the_desktop() {
+        let tree = [(4, (3, "claude.exe")), (3, (2, "pwsh.exe")), (2, (1, "code.exe")), (1, (0, "explorer.exe"))];
+        let tree = tree.into_iter().map(|(p, (parent, name))| (p, (parent, name.to_owned()))).collect();
+        assert_eq!(super::lineage(&tree, 4), [4, 3, 2]);
     }
 }
