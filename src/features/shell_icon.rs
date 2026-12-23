@@ -27,6 +27,13 @@ pub fn icon_rgba(path: &Path) -> Option<([usize; 2], Vec<u8>)> {
     }
 }
 
+/// An icon that belongs to another program, such as a tray icon. The handle is not trusted and stays the owner's: a bad
+/// one is `None`.
+pub fn shared_icon_rgba(icon: HICON) -> Option<([usize; 2], Vec<u8>)> {
+    // SAFETY: Windows checks the handle and fails on a bad one; the bitmaps read from it are copies made for this call.
+    unsafe { hicon_rgba(icon) }
+}
+
 /// The shell's picture of `name` (a file path, or `shell:AppsFolder\<app id>` for a packaged app) at `px` pixels,
 /// as straight RGBA. Larger than `icon_rgba`'s 32 px, so the dock stays sharp at high DPI, and it is the only way to
 /// get a Store app's own icon rather than ApplicationFrameHost's.
@@ -74,6 +81,8 @@ unsafe fn hicon_rgba(hicon: HICON) -> Option<([usize; 2], Vec<u8>)> {
         let mut bm = BITMAP::default();
         GetObjectW(HGDIOBJ(ii.hbmColor.0), size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void));
         let (w, h) = (bm.bmWidth.max(0) as usize, bm.bmHeight.max(0) as usize);
+        // no icon is larger than this; a bitmap that says so would only ask for a huge buffer
+        let (w, h) = if w.max(h) > 1024 { (0, 0) } else { (w, h) };
         let dc = GetDC(None);
         let mut color = read_32bpp(dc, ii.hbmColor, w, h);
         let has_alpha = color.as_chunks::<4>().0.iter().any(|p| p[3] != 0);

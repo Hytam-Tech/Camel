@@ -74,8 +74,8 @@ impl Notch {
         let typed = query != self.spot.query;
         if typed || self.spot.rates_version != crate::rates::version() {
             self.spot.rates_version = crate::rates::version();
-            let clips: Vec<String> =
-                self.history.items().iter().filter_map(|s| if let crate::clipboard::Item::Text(t) = &s.item { Some(t.clone()) } else { None }).collect();
+            let clips: Vec<&str> =
+                self.history.items().iter().filter_map(|s| if let crate::clipboard::Item::Text(t) = &s.item { Some(t.as_str()) } else { None }).collect();
             self.spot.hits = spotlight::search(&self.index, &query, self.awake, &self.reminders.list(), &clips);
             if typed {
                 self.spot.armed = None;

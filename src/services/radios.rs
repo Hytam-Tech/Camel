@@ -33,7 +33,8 @@ pub struct Snapshot {
 
 pub struct Radios {
     shared: Arc<Mutex<Snapshot>>,
-    tx: mpsc::Sender<(Kind, bool)>,
+    /// A radio to switch, or `None` to only read the state now.
+    tx: mpsc::Sender<Option<(Kind, bool)>>,
     /// The worker only polls while the controls page is showing.
     watching: Arc<AtomicBool>,
 }
@@ -42,15 +43,18 @@ impl Radios {
     pub fn spawn() -> Self {
         let shared = Arc::new(Mutex::new(Snapshot::default()));
         let watching = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel::<(Kind, bool)>();
+        let (tx, rx) = mpsc::channel::<Option<(Kind, bool)>>();
         let (state, watch) = (shared.clone(), watching.clone());
         std::thread::spawn(move || {
             unsafe { RoInitialize(RO_INIT_MULTITHREADED).ok() };
+            // read once ahead of time, so the first look does not find "no such radio"
+            *state.lock().unwrap_or_else(PoisonError::into_inner) = read();
             loop {
                 match rx.recv_timeout(Duration::from_secs(2)) {
-                    Ok((kind, on)) => {
+                    Ok(Some((kind, on))) => {
                         let _ = set(kind, on);
                     }
+                    Ok(None) => {}
                     Err(mpsc::RecvTimeoutError::Timeout) if !watch.load(Ordering::Relaxed) => continue,
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -63,7 +67,9 @@ impl Radios {
 
     /// Call while the controls page is showing so the state stays fresh.
     pub fn watch(&self) {
-        self.watching.store(true, Ordering::Relaxed);
+        if !self.watching.swap(true, Ordering::Relaxed) {
+            let _ = self.tx.send(None);
+        }
     }
 
     pub fn unwatch(&self) {
@@ -75,7 +81,7 @@ impl Radios {
     }
 
     pub fn set(&self, kind: Kind, on: bool) {
-        let _ = self.tx.send((kind, on));
+        let _ = self.tx.send(Some((kind, on)));
         // show the new state at once; the worker corrects it if Windows disagrees
         let mut s = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
         match kind {

@@ -42,7 +42,7 @@ impl Notch {
     /// How the PC is doing: CPU, memory, disk, network and battery as tiles with a small graph, the last minute of CPU and
     /// memory, and the programs that use the CPU most. The extra readings only run while this page is open.
     pub(crate) fn tab_stats(&mut self, ui: &mut egui::Ui, o: egui::Pos2, a: f32) {
-        self.monitor.refresh_detail();
+        self.monitor.refresh_detail(true);
         let p = ui.painter().clone();
         let (s, d) = (&self.monitor.stats, &self.monitor.detail);
 

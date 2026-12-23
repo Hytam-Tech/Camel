@@ -184,6 +184,8 @@ pub enum Key {
     Space,
     A,
     V,
+    /// 1 to 9.
+    Digit(u8),
 }
 
 impl Key {
@@ -204,7 +206,10 @@ impl Key {
             "space" => Self::Space,
             "a" => Self::A,
             "v" => Self::V,
-            _ => return None,
+            _ => match name.as_bytes() {
+                [d @ b'1'..=b'9'] => Self::Digit(d - b'0'),
+                _ => return None,
+            },
         })
     }
 }
@@ -218,6 +223,7 @@ pub struct Modifiers {
 
 impl Modifiers {
     pub const NONE: Self = Self { shift: false, ctrl: false, alt: false };
+    pub const CTRL: Self = Self { shift: false, ctrl: true, alt: false };
 }
 
 /// One key press this frame: the key, its modifiers and the character it would type.

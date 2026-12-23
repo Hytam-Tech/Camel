@@ -2,7 +2,7 @@
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Globalization::{
-    GetLocaleInfoEx, GetLocaleInfoW, LOCALE_ITIME, LOCALE_SDECIMAL, LOCALE_SINTLSYMBOL, LOCALE_SISO639LANGNAME, LOCALE_STHOUSAND,
+    GetLocaleInfoEx, GetLocaleInfoW, LOCALE_IFIRSTDAYOFWEEK, LOCALE_ITIME, LOCALE_SDECIMAL, LOCALE_SINTLSYMBOL, LOCALE_SISO639LANGNAME, LOCALE_STHOUSAND,
 };
 use windows::Win32::Media::Audio::{DEVICE_STATE_ACTIVE, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
 use windows::Win32::Networking::NetworkListManager::{INetworkListManager, NetworkListManager};
@@ -29,6 +29,11 @@ fn locale_text(kind: u32) -> Option<String> {
 /// The international code of the currency of this PC's region, such as "IDR".
 pub fn local_currency() -> Option<String> {
     locale_text(LOCALE_SINTLSYMBOL).filter(|c| c.len() == 3)
+}
+
+/// The day this PC's region starts the week on, Monday = 0.
+pub fn first_weekday() -> u32 {
+    locale_text(LOCALE_IFIRSTDAYOFWEEK).and_then(|d| d.parse().ok()).filter(|d| *d < 7).unwrap_or(0)
 }
 
 /// (decimal point, thousands separator) as this PC's region writes numbers.
@@ -72,6 +77,31 @@ impl Network {
     }
 }
 
+/// Whether the way out to the internet is a cable.
+fn wired() -> bool {
+    use windows::Win32::NetworkManagement::IpHelper::{GetBestInterface, GetIfEntry2, IF_TYPE_ETHERNET_CSMACD, MIB_IF_ROW2};
+    let mut row = MIB_IF_ROW2::default();
+    // SAFETY: both calls only fill the live values passed to them; the address is just looked up in the routing table.
+    unsafe {
+        GetBestInterface(u32::from_ne_bytes([8, 8, 8, 8]), &mut row.InterfaceIndex) == 0 && GetIfEntry2(&mut row).is_ok() && row.Type == IF_TYPE_ETHERNET_CSMACD
+    }
+}
+
+/// Asks once a second whether the PC is online and by cable, until the receiver is dropped. For callers outside a frame: the answer comes
+/// from another process, and COM lets window messages in while it waits, which breaks GPUI's frame loop (`gui::window`).
+pub fn watch_online() -> std::sync::mpsc::Receiver<(Option<bool>, bool)> {
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // SAFETY: a new thread, which has no COM yet; it ends with the thread.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        while tx.send((Network::new().and_then(|n| n.online()), wired())).is_ok() {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    });
+    rx
+}
+
 /// Id and friendly name of the default speakers or headphones.
 pub fn audio_output() -> Option<(String, String)> {
     unsafe {
@@ -113,6 +143,7 @@ mod tests {
     fn the_system_answers() {
         let _ = super::use_24h();
         let _ = super::reduced_motion();
+        assert!(super::first_weekday() < 7);
         let (d, t) = super::number_format();
         assert_ne!(d, t, "the decimal point and the thousands separator differ");
         assert!(super::local_currency().is_none_or(|c| c.chars().all(|ch| ch.is_ascii_uppercase())));

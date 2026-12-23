@@ -11,6 +11,7 @@ use windows::Media::Control::{
 use windows::Storage::Streams::DataReader;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 
+#[derive(PartialEq)]
 pub struct Art {
     pub size: [usize; 2],
     pub rgba: Vec<u8>,
@@ -28,6 +29,8 @@ pub struct State {
     /// How many players Windows lists, and the name of the one shown.
     pub players: usize,
     pub source: String,
+    /// The icon of the app that is playing.
+    pub logo: Option<Arc<Art>>,
     /// When `pos` was read; the worker only polls twice a second.
     pub at: Option<Instant>,
     pub lyrics: Option<Arc<Lyrics>>,
@@ -108,6 +111,7 @@ pub fn spawn(lyrics_enabled: bool) -> Handle {
         unsafe { RoInitialize(RO_INIT_MULTITHREADED).ok() };
         let mut mgr = None;
         let mut preferred = None;
+        let mut logo = Default::default();
         loop {
             // A command wakes the worker at once; otherwise poll twice a second.
             let mut cmds = Vec::new();
@@ -120,7 +124,7 @@ pub fn spawn(lyrics_enabled: bool) -> Handle {
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
             // errors (no session, manager gone) just mean "nothing playing"; drop the manager and retry
-            if tick(&mut mgr, &shared, cmds, &worker_lyr, &mut preferred).is_err() {
+            if tick(&mut mgr, &shared, cmds, &worker_lyr, &mut preferred, &mut logo).is_err() {
                 mgr = None;
             }
         }
@@ -128,13 +132,20 @@ pub fn spawn(lyrics_enabled: bool) -> Handle {
     Handle { state, tx, lyrics: lyr }
 }
 
-fn tick(mgr: &mut Option<Manager>, shared: &Mutex<State>, cmds: Vec<Cmd>, lyr: &Arc<LyricsCtx>, preferred: &mut Option<String>) -> windows::core::Result<()> {
+fn tick(
+    mgr: &mut Option<Manager>,
+    shared: &Mutex<State>,
+    cmds: Vec<Cmd>,
+    lyr: &Arc<LyricsCtx>,
+    preferred: &mut Option<String>,
+    logo: &mut Logo,
+) -> windows::core::Result<()> {
     let mgr = match mgr {
         Some(m) => m,
         None => mgr.insert(Manager::RequestAsync()?.join()?),
     };
     let switch = cmds.iter().any(|c| matches!(c, Cmd::NextPlayer));
-    let Some((session, players, source)) = pick_session(mgr, preferred, switch) else {
+    let Some((session, players, id)) = pick_session(mgr, preferred, switch) else {
         *shared.lock().unwrap_or_else(PoisonError::into_inner) = State::default();
         return Ok(());
     };
@@ -183,8 +194,20 @@ fn tick(mgr: &mut Option<Manager>, shared: &Mutex<State>, cmds: Vec<Cmd>, lyr: &
         _ => (seek_to.unwrap_or(if same_track { estimate } else { 0.0 }), 0.0),
     };
     let lyrics = lyrics_for(lyr, &artist, &title, dur);
-    *shared.lock().unwrap_or_else(PoisonError::into_inner) =
-        State { title, artist, playing, art, pos, dur, players, source, at: Some(Instant::now()), lyrics, since: Some(since) };
+    *shared.lock().unwrap_or_else(PoisonError::into_inner) = State {
+        title,
+        artist,
+        playing,
+        art,
+        pos,
+        dur,
+        players,
+        source: app_name(&id),
+        logo: logo_of(logo, &id),
+        at: Some(Instant::now()),
+        lyrics,
+        since: Some(since),
+    };
     Ok(())
 }
 
@@ -203,7 +226,7 @@ fn session_id(s: &Session) -> String {
 }
 
 /// The player to show: the one the user switched to while it is still open, otherwise the one Windows calls current.
-/// Returns it with the number of open players and its display name.
+/// Returns it with the number of open players and its app id.
 fn pick_session(mgr: &Manager, preferred: &mut Option<String>, switch: bool) -> Option<(Session, usize, String)> {
     let sessions: Vec<Session> = mgr.GetSessions().ok()?.into_iter().collect();
     let mut ids: Vec<String> = sessions.iter().map(session_id).collect();
@@ -215,7 +238,27 @@ fn pick_session(mgr: &Manager, preferred: &mut Option<String>, switch: bool) -> 
         *preferred = Some(shown.clone());
     }
     let session = sessions.into_iter().find(|s| session_id(s) == shown)?;
-    Some((session, ids.len(), app_name(&shown)))
+    Some((session, ids.len(), shown))
+}
+
+/// The app id last asked about and its icon, so the shell is asked once per player.
+type Logo = (String, Option<Arc<Art>>);
+
+fn logo_of(cache: &mut Logo, id: &str) -> Option<Arc<Art>> {
+    if cache.0 != id {
+        // most players register their id with the Start menu; one that does not is found by its open window
+        let rgba = crate::shell_icon::image_rgba(&format!(r"shell:AppsFolder\{id}"), 32).or_else(|| {
+            let exe = crate::taskbar::windows().into_iter().find(|w| is_program(&w.exe, id))?.exe;
+            crate::shell_icon::icon_rgba(std::path::Path::new(&exe))
+        });
+        *cache = (id.to_owned(), rgba.map(|(size, rgba)| Arc::new(Art { size, rgba })));
+    }
+    cache.1.clone()
+}
+
+/// Whether the program at `path` is the one an id such as "Spotify.exe" names.
+fn is_program(path: &str, id: &str) -> bool {
+    path.rsplit(['\\', '/']).next().is_some_and(|name| name.eq_ignore_ascii_case(id))
 }
 
 /// A readable name for an app id: "Spotify.exe" is "Spotify", a Store id keeps its last part, and the hashed id of a
@@ -291,6 +334,12 @@ fn lyrics_for(lyr: &Arc<LyricsCtx>, artist: &str, title: &str, dur: f64) -> Opti
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_app_id_is_matched_to_its_program() {
+        assert!(super::is_program(r"C:\Apps\Spotify.exe", "spotify.exe"));
+        assert!(!super::is_program(r"C:\Apps\NotSpotify.exe", "Spotify.exe"));
+    }
+
     use super::*;
 
     /// Plays nothing itself: while a song plays, logs how far each raw reading is from where the previous one said the

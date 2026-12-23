@@ -36,6 +36,9 @@ impl Notch {
                 ui::music_note(&p, art.center(), fade(GRAY, a), 0.8);
             }
         }
+        if let Some((_, tex)) = &self.logo_tex {
+            egui::Image::new(tex).tint(fade(Color32::WHITE, a)).paint_at(ui, Rect::from_center_size(art.right_bottom() - vec2(2.0, 2.0), Vec2::splat(11.0)));
+        }
         if self.settings.readings {
             let s = &self.monitor.stats;
             let x = art.right() + GAP;

@@ -63,7 +63,7 @@ task with `schtasks /Delete /TN Camel /F`.
   - **System**: Controls, Stats, Apps
 - **Scroll** over the tab row to step through all the pages.
 - **Scroll sideways** on the media page to skip tracks. **Middle-click** toggles play and pause.
-- **Alt+Space** opens Spotlight.
+- **Alt+Space** opens Spotlight. **Alt+Shift+V** opens the clipboard list.
 - **Gear icon** opens settings. Quit lives there and in the tray menu.
 
 Settings are saved to `%APPDATA%\Camel\settings.json`. Everything is on by default except **Start with Windows**, **Replace the taskbar** and **CPU and RAM in the notch**. The Settings
@@ -80,7 +80,7 @@ page has four groups, chosen with the chips at the top:
 |  | Replace the taskbar | Hides the Windows taskbar and shows Camel's dock instead. Off by default. See [Dock](#dock). |
 | Media and data | Synced lyrics | Fetches lyrics for the current track. |
 |  | Weather | Temperature in the closed notch and the weather card on the Controls page. |
-|  | Clipboard history | Records what you copy. Off means Camel never reads the clipboard. |
+|  | Clipboard history | Records what you copy and enables **Alt+Shift+V**. Off means Camel never reads the clipboard. |
 |  | Claude Code sessions | Lists your Claude Code sessions on the Agents page and tells you when one is done or needs you. Reads Claude Code's own transcripts on this PC; see [Privacy and security](#privacy-and-security). |
 |  | Download alerts | Shows a green arrow in the closed notch while a browser download arrives and a notice when it is done. It watches the partial files (`.crdownload`, `.part`) that Chrome, Edge and Firefox keep in your Downloads folder, and reads only their names and sizes. |
 |  | Plugins | Runs the plugins in `%APPDATA%\Camel\plugins`. See [Plugins](#plugins). |
@@ -91,7 +91,7 @@ page has four groups, chosen with the chips at the top:
 |  | CPU and RAM in the notch | Shows the processor and memory use as two small lines beside the cover in the closed notch, which gets a little wider. Off by default. |
 | Dock | Dock on | The same switch as **Replace the taskbar**: turn it off to get the taskbar back. |
 |  | Auto-hide the dock | Hides the dock until the pointer reaches the bottom edge of the screen. Off by default. |
-|  | Volume, Battery, Network, Now playing, Weather, CPU and RAM | Which status items the dock shows. CPU and RAM is off by default. |
+|  | Volume, Battery, Network, Tray icons, Now playing, Weather, CPU and RAM | Which status items the dock shows. CPU and RAM is off by default. |
 |  | Icon size | Small, medium or large dock icons. |
 
 ## Features
@@ -101,7 +101,7 @@ page has four groups, chosen with the chips at the top:
 | **Now playing** | Title, artist, album art, seek bar and transport controls for any app that uses Windows media controls (Spotify, browsers, players), with synced lyrics from [lrclib.net](https://lrclib.net) in a scrolling, Spotify-style view. |
 | **Shelf** | Drag files onto the notch to park them, click to open, right-click to remove. |
 | **Agents** | The Claude Code sessions of the last two hours: project, title, and whether each is working, needs you or is done. Click a row to open its folder. A line at the bottom adds up the tokens Claude Code used today (input without the cached re-reads, and output; sub-agents are not counted). A toast tells you when a working session finishes or stops to ask. The state is a guess from the last transcript entry, so a long-running tool can show as "Needs you". |
-| **Clipboard history** | The last eight things you copied, text and pictures. Click to copy again, right-click to remove, hover to pin. Hover a picture and click **Text** to copy the text in it, read by the OCR that comes with Windows (on this PC, nothing is sent; it needs an OCR language pack for your language). Kept in memory only. |
+| **Clipboard history** | The last 200 things you copied, text and pictures, with a search field. **Alt+Shift+V** opens it from anywhere. Click a row, or press Enter or Ctrl+1 to Ctrl+9, to paste it into the app you were in; right-click to remove, hover to pin. Passwords, keys and card numbers are hidden in the list. Hover a picture and click **Text** to copy the text in it, read by the OCR that comes with Windows (on this PC, nothing is sent; it needs an OCR language pack for your language). Kept in memory only. |
 | **Clock** | Time, date and the whole month, with today marked. It follows the Windows 12 or 24-hour setting. The notch grows by 14 px in months that need six rows. |
 | **Focus timer** | A countdown with a progress ring and a length you set yourself, from 1 second to 3 hours. The time left shows in the closed pill, with a ring beside it. Optional rounds run focus and breaks on their own. |
 | **Mixer** | A channel mixer in the style of Elgato Wave Link: playing apps are grouped into System, Music, Browser, Voice and Game channels, each with a fader, a level meter and a mute button, plus a master strip. |
@@ -129,9 +129,20 @@ that YouTube reports (`Artist - Song (Official Video)`, `Artist - Topic`, `Artis
 searched several ways, and a result is only used when its title and length match. A player that reports no timeline (some
 browsers) gets an estimated position, counted from the start of the track: click the line you hear to sync it.
 
-**Clipboard history.** Hover a row to pin it (up to four): a pinned item stays on top and survives new copies and Clear.
+**Clipboard history.** Press **Alt+Shift+V** and type to filter; the up and down arrows choose a row, Enter pastes it, Ctrl+1 to
+Ctrl+9 paste the rows with those numbers, and Escape or the same shortcut closes the list and returns you to your app. From
+an open notch, click the search field first. Camel says so at start if another program already uses the shortcut.
+The page shows up to nine rows and scrolls for the rest. A text longer than 20,000 characters is cut.
+To paste, Camel puts the item on the clipboard, gives the app you came from the keyboard back and presses Ctrl+V. If that window
+is gone or another one is in front, nothing is pressed and a notice tells you to paste yourself. The same happens when the app
+runs as administrator and Camel does not, because Windows blocks the key press.
+Text that looks like a private key, an access token, a payment card number or a random key or password shows as dots, in the list, in
+notices and in Spotlight. Hover the row and click **Show** to read it; pasting always gives the original, and search only finds it by its
+label (`password`, `token`). This is a guess: a short or plain-word password looks like any other text and is shown.
+Hover a row to pin it (up to six): a pinned item stays on top and survives new copies and Clear.
 A picture shows a thumbnail, its size and how much memory it takes. Pictures are kept as compressed PNG, 24 MB at most in
-total, and the oldest go first. Nothing is saved to disk, and anything a password manager marks as sensitive is skipped.
+total, and the oldest go first. Nothing is saved to disk, and anything a password manager marks as sensitive, or an
+app asks Windows to keep out of the clipboard history, is skipped.
 
 **Tasks.** On the Tasks page type into the field and press Enter, or type `remind` or `todo` in Spotlight, then an optional time and the text: `remind 15m stretch`,
 `remind 17:30 call mom` (or `5pm`), `remind every 45m drink water` (repeats, at most once a minute) or just `todo buy milk`
@@ -202,13 +213,37 @@ the bottom centre of the main screen. Maximized windows stop above it. It holds:
   to reorder the pins. **Right-click** pins or unpins it, opens a new window, opens the file location, runs it as
   administrator (Windows asks with its own prompt; Camel's rights are never handed on), closes its windows,
   or ends the task (not offered for protected Windows processes).
-- A status cluster: now playing with previous, play and next; the weather; CPU and RAM; the network; the volume
-  (scroll over it to change it, click to mute); the battery. Then quick settings (Win+A), notifications (Win+N), the
-  clock, and the show-desktop sliver at the far end.
+- A status cluster: tray icons (`^`); now playing with previous, play and next; the weather; CPU and RAM; the network;
+  the volume (scroll over it to change it); the battery; system; notifications; the clock; and the show-desktop sliver at
+  the far end.
+
+A click on a status item opens one of Camel's own panels above the dock instead of a Windows one. One is open at a time;
+Escape, a second click or a click elsewhere closes it.
+
+| Panel | Opened by | What it shows |
+|---|---|---|
+| Calendar | The clock | The time and a month to page through, with today marked. The clock format and the first day of the week follow Windows. |
+| Notifications | The bell, with a count of new ones | Camel's own notices: downloads, updates, timers, reminders, Claude Code sessions, battery, network and audio alerts, plugins. The last 50, in memory only; **Clear all** empties it. Notices from Windows and other programs are not shown. Copied text and Caps Lock notices are left out. |
+| Sound | The volume | The master volume and mute, the outputs with the default one marked, and a volume and mute for each app that plays. |
+| Network | The network | Switches for Wi-Fi and Bluetooth, the battery of connected Bluetooth devices, and the Wi-Fi networks in range with their signal. It joins networks Windows has a saved profile for, and disconnects. |
+| System | The weather, the battery or the system button | Weather, battery, CPU, memory, drives, disk activity, download and upload speed. |
+| Tray icons | `^` | The tray icons of all programs, Camel's own included, with their tooltips. Left, right and double clicks are passed on to them. |
+
+Limits set by Windows:
+
+- **Tray icons:** Windows has no way to list them. While the dock is on with **Tray icons** switched on, Camel puts a hidden
+  window in front of the taskbar's that receives the programs' icons, and passes every message on to Explorer. When that
+  starts, all programs are asked once to add their icons again, as after a restart of Explorer; a program that does not
+  answer shows up when it next changes its icon. If Camel stops or crashes, programs reach Explorer directly again. Unless
+  Camel runs as administrator, clicks do not reach programs that do. Windows' own network, volume and battery icons may be
+  missing; the dock has panels for those.
+- **Default output:** Windows has no public way to change it, so the Sound panel only shows which one it is.
+- **Wi-Fi:** Camel never asks for or stores a password. Join a new network once in Windows, and Camel can connect to it from
+  then on. Recent versions of Windows 11 list networks only while Location access for desktop apps is on.
 
 **Settings › Dock** sets the icon size (small, medium, large), auto-hide (the dock slides away until the pointer
-reaches the bottom edge, and maximized windows use the whole screen), and a switch for each status item. CPU and RAM
-are off by default; the weather also needs **Weather** on.
+reaches the bottom edge, and maximized windows use the whole screen), and a switch for each status item, tray icons
+included. CPU and RAM are off by default; the weather also needs **Weather** on.
 
 Pins are saved to `%APPDATA%\Camel\dock.json`. The dock hides for full-screen apps when **Hide on fullscreen** is on.
 Programs are started as you, without Camel's administrator rights.
@@ -225,7 +260,7 @@ camel.exe --restore-taskbar
 
 As a last resort, restart Explorer and switch off **Automatically hide the taskbar** in the Windows taskbar settings.
 
-The dock does not show tray icons or jump lists, sits on the main screen only, and has no keyboard navigation of its
+The dock does not show jump lists, sits on the main screen only, and has no keyboard navigation of its
 own. A suspended Store app's window has no app id to read, so it shows as a plain window until it runs again.
 
 ## Spotlight commands
@@ -248,7 +283,7 @@ web with DuckDuckGo.
 | `diagnostics` | Copies a plain text report of the default output, every audio session with its channel and level, and how many apps you moved, for a bug report. |
 | `update`, `version` | Checks for a newer version, or installs the one that was found. |
 | `mute`, `mic` | Mutes or unmutes the speakers (the volume HUD shows it) or the default microphone. |
-| `clip`, `clip invoice` | Lists the last texts you copied, or the ones that contain the word. Enter copies the one you pick again. |
+| `clip`, `clip invoice` | Lists the last texts you copied, or the ones that contain the word. Enter copies the one you pick again. Likely secrets are hidden. |
 | `qr https://example.com` | Puts a QR code for the text on the clipboard as a picture. Paste it anywhere. |
 | `#ff8800`, `rgb(255,136,0)`, `color ff8800` | Converts a colour between hex and rgb, with the hsl value. Enter copies the result. |
 | `ocr`, `read text` | Copies the text in the picture on the clipboard (press Win+Shift+S for a screenshot first), read by the OCR that comes with Windows. |
@@ -324,7 +359,8 @@ two small files first. Turn **Plugins** off in Settings to stop them all. A scri
 
 Lyrics, weather and update checks can each be switched off, and the exchange rates are only fetched when you type a money question, so with those three off and no money questions Camel makes no network requests. The web row in Spotlight only opens your browser when you pick it.
 
-**Local data.** Clipboard history lives in memory and disappears when Camel quits. Turn **Clipboard history** off and
+**Local data.** Clipboard history lives in memory and disappears when Camel quits; the secrets it hides on screen are in
+that memory too. Turn **Clipboard history** off and
 Camel stops reading the clipboard altogether. Settings, notes and the uninstall record live in `%APPDATA%\Camel`.
 
 **Apps.** The Apps tab reads the registry and the file system on your machine and sends nothing anywhere. Leftover cleanup
@@ -417,6 +453,7 @@ src/app/                     the notch window
     draw.rs                  closed pill, toast and the tab bar
     spotlight_view.rs        Spotlight panel
     dock_view.rs             the dock that replaces the taskbar, in its own window, built with GPUI Kit
+    dock_view/flyouts.rs     its panels: calendar, notifications, sound, network, system, tray icons
     pages/                   one file per page: media, mixer, clock, timer, tasks, controls, stats, shelf, clipboard, apps, settings
     layout.rs                golden-ratio and Fibonacci layout tokens, with tests
     widgets.rs               small drawing and input helpers
@@ -429,12 +466,15 @@ src/services/                what talks to Windows or the network
     weather.rs  update.rs    Open-Meteo weather, release check with a verified download
     rates.rs                 exchange rates from the European Central Bank
     loopback.rs router.rs    per-app capture and the Mix to router
-    platform.rs              tray, hotkey, fonts, window frame, elevation
+    paste.rs                 pasting a picked clipboard item into the app that was in front
+    platform.rs              tray, hotkeys, fonts, window frame, elevation
     taskbar.rs               hiding and restoring the Windows taskbar, the dock's screen strip, window list
+    tray.rs  wifi.rs         the programs' tray icons, received in the taskbar's place; Wi-Fi networks and saved profiles
 src/features/                logic that needs no window
     actions.rs  spotlight.rs Spotlight actions and search, calculator, unit conversion
     channels.rs              mixer channels: which app belongs where
-    apps.rs  clipboard.rs    installed programs and uninstall, clipboard history and pins
+    apps.rs  clipboard.rs    installed programs and uninstall, clipboard history, search and pins
+    secrets.rs               guessing which copied text is a password, key or card number
     focus.rs  reminders.rs   focus timer and rounds, reminders and to-dos
     notes.rs  worldtime.rs   quick notes, time in other cities and days to a date
     currency.rs              money questions: reading amounts, converting, formatting

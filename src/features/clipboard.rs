@@ -1,14 +1,15 @@
-//! In-memory clipboard history of text and images, with pins. Never written to disk.
+//! In-memory clipboard history of text and images, with pins, search and hidden secrets. Never written to disk.
 
+use crate::secrets;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::Cursor;
 
-const CAP: usize = 8;
+const CAP: usize = 200;
 /// Pinned items survive new copies, so only a few can be pinned and the list always has room for fresh ones.
-const MAX_PINNED: usize = 4;
-/// A copied novel must not sit in RAM eight times over.
-const MAX_CHARS: usize = 2000;
+const MAX_PINNED: usize = 6;
+/// A longer text is cut. 200 full ones are 4 million characters, about 4 MB of plain English.
+const MAX_CHARS: usize = 20_000;
 /// Images are kept as compressed PNG, so a screenshot costs hundreds of KB, not the 8 MB of its raw pixels.
 /// All images together stay under this; the oldest go first.
 const IMAGE_BUDGET: usize = 24 * 1024 * 1024;
@@ -81,6 +82,45 @@ impl Item {
 pub struct Slot {
     pub item: Item,
     pub pinned: bool,
+    /// What kind of secret the text seems to be. Lists show this instead of the text until the user asks for it.
+    pub secret: Option<&'static str>,
+    revealed: bool,
+}
+
+impl Slot {
+    pub fn hidden(&self) -> bool {
+        self.secret.is_some() && !self.revealed
+    }
+
+    /// The row's text: at most `max` characters, or a mask for a hidden secret.
+    pub fn line(&self, max: usize) -> String {
+        match (&self.item, self.secret) {
+            (Item::Text(_), Some(kind)) if !self.revealed => mask(kind),
+            (Item::Text(t), _) => one_line(t, max),
+            (Item::Image(p), _) => format!("Image  {} \u{d7} {}", p.w, p.h),
+        }
+    }
+
+    fn matches(&self, q: &str) -> bool {
+        match (&self.item, self.secret) {
+            (Item::Text(t), secret) => text_matches(t, secret, q),
+            (Item::Image(_), _) => self.line(0).to_lowercase().contains(q),
+        }
+    }
+}
+
+/// `q` is lowercase. A secret is only found by its label, so a search never confirms what is in it.
+fn text_matches(text: &str, secret: Option<&str>, q: &str) -> bool {
+    secret.map_or_else(|| text.to_lowercase().contains(q), |kind| mask(kind).to_lowercase().contains(q))
+}
+
+/// The same for a text outside the history list.
+pub fn matches(text: &str, q: &str) -> bool {
+    text_matches(text, secrets::kind(text), q)
+}
+
+fn mask(kind: &str) -> String {
+    format!("{kind} {}", "\u{2022}".repeat(8))
 }
 
 #[derive(Default)]
@@ -92,7 +132,8 @@ impl History {
         let pinned = self.0.iter().any(|s| s.pinned && s.item.same(&item));
         self.0.retain(|s| !s.item.same(&item));
         let newest = item.clone();
-        self.0.insert(0, Slot { item, pinned });
+        let secret = if let Item::Text(t) = &item { secrets::kind(t) } else { None };
+        self.0.insert(0, Slot { item, pinned, secret, revealed: false });
         self.pinned_first();
         // trimmed oldest first; pinned items never go
         while self.0.len() > CAP {
@@ -114,8 +155,9 @@ impl History {
 
     /// Newest first; copying the same text again moves it to the top instead of duplicating it.
     pub fn push_text(&mut self, text: &str) {
-        let t: String = text.trim().chars().take(MAX_CHARS).collect();
-        if !t.is_empty() {
+        // kept as copied: a paste must not lose the indentation of the first line
+        let t: String = text.chars().take(MAX_CHARS).collect();
+        if !t.trim().is_empty() {
             self.put(Item::Text(t));
         }
     }
@@ -126,6 +168,24 @@ impl History {
 
     pub fn items(&self) -> &[Slot] {
         &self.0
+    }
+
+    /// The entries that contain `query`, in list order; all of them for an empty one.
+    // shortcut: lowercases every text on each call, a few ms when all 200 are at the length limit; cache it if that shows
+    pub fn find(&self, query: &str) -> Vec<usize> {
+        let q = query.trim().to_lowercase();
+        self.0.iter().enumerate().filter(|(_, s)| q.is_empty() || s.matches(&q)).map(|(i, _)| i).collect()
+    }
+
+    pub fn toggle_reveal(&mut self, i: usize) {
+        if let Some(s) = self.0.get_mut(i) {
+            s.revealed = !s.revealed;
+        }
+    }
+
+    /// Hides every secret again, for when the list closes.
+    pub fn hide_secrets(&mut self) {
+        self.0.iter_mut().for_each(|s| s.revealed = false);
     }
 
     /// Pins or unpins entry `i`. False when it cannot be pinned: no such entry, or the pin limit is reached.
@@ -152,6 +212,27 @@ impl History {
     }
 }
 
+/// Moves the selection by `by` rows and scrolls just enough to keep it in view; with no move, a selection that was
+/// scrolled out of view comes back to the nearest visible row. Returns (selected, scroll) for `len` entries, `rows` shown.
+pub fn move_selection(sel: usize, scroll: usize, by: i32, rows: usize, len: usize) -> (usize, usize) {
+    if len == 0 {
+        return (0, 0);
+    }
+    let max_scroll = len.saturating_sub(rows);
+    if by == 0 {
+        let scroll = scroll.min(max_scroll);
+        return (sel.clamp(scroll, (scroll + rows).min(len) - 1), scroll);
+    }
+    let sel = sel.saturating_add_signed(by as isize).min(len - 1);
+    (sel, scroll.clamp((sel + 1).saturating_sub(rows), sel).min(max_scroll))
+}
+
+/// Copied text for a toast or a Spotlight row: one line, or a mask when it looks like a secret.
+pub fn preview(text: &str, max: usize) -> String {
+    let start = text.char_indices().nth(MAX_CHARS).map_or(text, |(i, _)| &text[..i]);
+    secrets::kind(start).map_or_else(|| one_line(text, max), mask)
+}
+
 /// One line of at most `max` characters for a list row.
 pub fn one_line(s: &str, max: usize) -> String {
     crate::widgets::clean_text(&s.chars().take(max * 2).collect::<String>()).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
@@ -171,23 +252,24 @@ mod tests {
     }
 
     #[test]
-    fn dedupes_caps_and_trims_text() {
+    fn dedupes_and_caps_text_and_keeps_it_as_copied() {
         let mut h = History::default();
-        h.push_text("  a  ");
+        h.push_text("  a\n");
         h.push_text("b");
-        h.push_text("a");
-        assert_eq!(texts(&h), ["a", "b"]);
+        h.push_text("  a\n");
+        assert_eq!(texts(&h), ["  a\n", "b"]);
         h.push_text("   ");
         assert_eq!(h.items().len(), 2);
-        for i in 0..20 {
+        for i in 0..CAP + 20 {
             h.push_text(&i.to_string());
         }
         assert_eq!(h.items().len(), CAP);
-        assert_eq!(texts(&h)[0], "19");
+        assert_eq!(texts(&h)[0], (CAP + 19).to_string(), "the newest is on top");
+        assert_eq!(*texts(&h).last().unwrap(), "20", "the oldest went first");
         h.push_text(&"x".repeat(MAX_CHARS * 2));
         assert_eq!(texts(&h)[0].chars().count(), MAX_CHARS);
         h.remove(0);
-        h.remove(99);
+        h.remove(CAP);
         assert_eq!(h.items().len(), CAP - 1);
         h.clear();
         assert!(h.items().is_empty());
@@ -281,7 +363,7 @@ mod tests {
         }
         assert!(h.toggle_pin(2)); // "a", the oldest
         assert_eq!(texts(&h), ["a", "c", "b"], "pinned first, the rest newest first");
-        for i in 0..20 {
+        for i in 0..CAP + 20 {
             h.push_text(&format!("n{i}"));
         }
         assert_eq!(h.items().len(), CAP);
@@ -298,9 +380,54 @@ mod tests {
     }
 
     #[test]
+    fn search_filters_text_and_pictures_in_list_order() {
+        let mut h = History::default();
+        h.push_text("Invoice 4821");
+        h.push_image(make_pic(4, 6, pixels(4, 6, 1)).unwrap());
+        h.push_text("buy milk");
+        h.push_text("the invoice\nis paid");
+        assert_eq!(h.find("  "), [0, 1, 2, 3]);
+        assert_eq!(h.find("INVOICE"), [0, 3]);
+        assert_eq!(h.find("image"), [2]);
+        assert!(h.find("zzz").is_empty());
+    }
+
+    #[test]
+    fn secrets_are_hidden_until_asked_and_search_never_looks_inside() {
+        let secret = "kX9$mP2vQ!7z";
+        let mut h = History::default();
+        h.push_text(secret);
+        let shown = h.items()[0].line(90);
+        assert!(shown.starts_with("Password") && !shown.contains("kX9"), "{shown}");
+        assert!(h.find("kx9").is_empty(), "a match would confirm what is in it");
+        assert_eq!(h.find("password"), [0]);
+        assert_eq!(texts(&h), [secret], "the original is kept for pasting");
+        assert_eq!(preview(secret, 200), shown, "toasts and Spotlight hide it too");
+        h.toggle_reveal(0);
+        assert_eq!(h.items()[0].line(90), secret);
+        h.hide_secrets();
+        assert!(h.items()[0].hidden());
+        h.toggle_reveal(0);
+        h.push_text(secret);
+        assert!(h.items()[0].hidden(), "copying it again hides it again");
+        assert_eq!(preview("a\nb", 9), "a b");
+    }
+
+    #[test]
+    fn the_selection_stays_in_view() {
+        assert_eq!(move_selection(0, 0, -1, 9, 200), (0, 0));
+        assert_eq!(move_selection(8, 0, 1, 9, 200), (9, 1), "moving past the last row scrolls by one");
+        assert_eq!(move_selection(5, 5, -1, 9, 200), (4, 4));
+        assert_eq!(move_selection(199, 191, 1, 9, 200), (199, 191));
+        assert_eq!(move_selection(0, 30, 0, 9, 200), (30, 30), "after the wheel, Enter still means a row on screen");
+        assert_eq!(move_selection(50, 40, 0, 9, 4), (3, 0), "the list got shorter");
+        assert_eq!(move_selection(3, 2, 1, 9, 0), (0, 0));
+    }
+
+    #[test]
     fn only_a_few_items_can_be_pinned() {
         let mut h = History::default();
-        for i in 0..6 {
+        for i in 0..MAX_PINNED + 2 {
             h.push_text(&i.to_string());
         }
         for _ in 0..MAX_PINNED {

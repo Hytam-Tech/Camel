@@ -60,6 +60,7 @@ impl Notch {
                 ("Volume", &mut s.dock_volume),
                 ("Battery", &mut s.dock_battery),
                 ("Network", &mut s.dock_network),
+                ("Tray icons", &mut s.dock_tray),
                 ("Now playing", &mut s.dock_media),
                 ("Weather", &mut s.dock_weather),
                 ("CPU and RAM", &mut s.dock_readings),
@@ -119,8 +120,8 @@ impl Notch {
             }
         }
         if self.settings_page == 3 {
-            // under both columns: the icon size, as three chips
-            let row = Rect::from_min_size(pos2(o.x + MARGIN, o.y + APPS_TOP + 4.0 * ROW + GAP_S), vec2(OPEN_W - 2.0 * MARGIN, ROW));
+            // under both columns, the first of which has five rows: the icon size, as three chips
+            let row = Rect::from_min_size(pos2(o.x + MARGIN, o.y + APPS_TOP + 5.0 * ROW + GAP_S), vec2(OPEN_W - 2.0 * MARGIN, ROW));
             p.rect_filled(row, 9.0, fade(fill(15), a));
             p.text(pos2(row.left() + ROW_PAD, row.center().y), Align2::LEFT_CENTER, "Icon size", font(12.0), fade(Color32::WHITE, a));
             let mut right = row.right() - ROW_PAD;

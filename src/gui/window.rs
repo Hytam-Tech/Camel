@@ -153,6 +153,7 @@ fn frame(
     cx: &mut gpui_kit::App,
 ) {
     SCALE.store(window.scale_factor().to_bits(), Ordering::Relaxed);
+    FRAMES.fetch_add(1, Ordering::Relaxed);
     let screen =
         Rect::from_min_size(pos2(f32::from(bounds.origin.x), f32::from(bounds.origin.y)), vec2(f32::from(bounds.size.width), f32::from(bounds.size.height)));
     let monitor = window.display(cx).map(|d| {
@@ -278,12 +279,14 @@ fn platform_move(hwnd: HWND, at: Pos2, scale: f32) {
     }
 }
 
-/// Set while the window is hidden. A hidden window is never painted, and `frame` is what turns the app's loop, so
-/// without the timer in `run` a window hidden for a full-screen app would never come back.
-static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Counts the frames. `frame` is what turns the app's loop: each one asks for the next. That stops while the window is
+/// hidden, and it breaks when a paint arrives while GPUI is busy outside a frame (a COM call that waits lets messages in):
+/// GPUI then drops the request for the next frame. The timer in `run` sees the count stand still, turns the loop itself
+/// and asks for a frame, or a window hidden for a full-screen app would never come back and the dock, which is fed from
+/// the loop, would wait for its data.
+static FRAMES: AtomicU32 = AtomicU32::new(0);
 
 fn platform_show(hwnd: HWND, show: bool) {
-    HIDDEN.store(!show, Ordering::Relaxed);
     use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
     if !hwnd.is_invalid() {
         unsafe {
@@ -388,16 +391,19 @@ pub(crate) fn run(
             platform_title(hwnd(window), title);
             let ctx2 = ctx.clone();
             cx.new(|cx| {
-                // While hidden no frame runs, so this keeps the app's logic (which decides to show the window again) turning.
+                // While no frame runs, this keeps the app's logic (which decides to show the window again) turning.
                 cx.spawn_in(window, async move |this, cx| {
+                    let mut seen = 0;
                     loop {
                         cx.background_executor().timer(Duration::from_millis(250)).await;
-                        if !HIDDEN.load(Ordering::Relaxed) {
+                        let frames = FRAMES.load(Ordering::Relaxed);
+                        if std::mem::replace(&mut seen, frames) != frames {
                             continue;
                         }
                         let ok = this.update_in(cx, |root: &mut Root, window, cx| {
                             root.app.borrow_mut().logic(&root.ctx);
                             apply_commands(&root.ctx, window, cx);
+                            cx.notify();
                         });
                         if ok.is_err() {
                             break;

@@ -25,6 +25,9 @@ impl Notch {
         if self.art_tex.is_some() {
             p.rect_stroke(art, 11.0, Stroke::new(1.0, fade(fill(28), a)), StrokeKind::Inside);
         }
+        if let Some((_, tex)) = &self.logo_tex {
+            egui::Image::new(tex).tint(fade(Color32::WHITE, a)).paint_at(ui, Rect::from_center_size(art.right_bottom() - vec2(8.0, 8.0), Vec2::splat(20.0)));
+        }
         if m.players > 1 {
             let tip = format!("Playing from {}. Click to switch player.", m.source);
             if hit(ui, "art", art).on_hover_text(tip).clicked() {

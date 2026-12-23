@@ -46,12 +46,25 @@ pub(crate) const ROW_PAD: f32 = 8.0;
 /// List rows are 22 px tall on a 24 px pitch.
 pub(crate) const ROW_H: f32 = 22.0;
 pub(crate) const ROW_PITCH: f32 = 24.0;
-/// First row of the clipboard list (below its 12 px caption and a gap) and of the apps list (below 20 px chips).
-pub(crate) const CLIP_TOP: f32 = TOP + 12.0 + GAP;
+/// The clipboard's search field and the Clear button beside it.
+pub(crate) const CLIP_SEARCH_H: f32 = 20.0;
+pub(crate) const CLIP_CLEAR_W: f32 = 56.0;
+/// First row of the clipboard list (below its search field) and of the apps list (below 20 px chips).
+pub(crate) const CLIP_TOP: f32 = TOP + CLIP_SEARCH_H + GAP_S;
 pub(crate) const APPS_TOP: f32 = TOP + 20.0 + GAP_S;
+/// The clipboard page grows with its history from three rows to nine, one for each of Ctrl+1 to Ctrl+9; then it scrolls.
+/// It does not follow the search, so the page keeps its size while the user types.
+pub(crate) fn clip_rows(items: usize) -> usize {
+    items.clamp(3, 9)
+}
+pub(crate) fn clip_h(items: usize) -> f32 {
+    OPEN_H + (clip_rows(items) - 3) as f32 * ROW_PITCH
+}
 /// Settings rows are 21 px; the General page has four rows per column and the accent colour row under them.
 pub(crate) const SETTINGS_ROW: f32 = 21.0;
 pub(crate) const SETTINGS_GENERAL_H: f32 = APPS_TOP + 5.0 * SETTINGS_ROW + GAP_S + MARGIN;
+/// The Dock page has a fifth row above its icon size row.
+pub(crate) const SETTINGS_DOCK_H: f32 = SETTINGS_GENERAL_H + SETTINGS_ROW;
 /// Month grid: weekday letters, first row, row pitch and the radius of the disc behind today.
 pub(crate) const CAL_TOP: f32 = TOP + 35.0;
 pub(crate) const CAL_ROW_H: f32 = 13.0;
@@ -124,7 +137,11 @@ mod tests {
     fn every_screen_keeps_a_bottom_margin() {
         let room = |bottom: f32, height: f32| height - bottom;
         let list = |top: f32| top + 2.0 * ROW_PITCH + ROW_H;
-        assert!(room(list(CLIP_TOP), OPEN_H) >= GAP_S, "clipboard");
+        for items in [0, 3, 4, 9, 200] {
+            let last = CLIP_TOP + (clip_rows(items) - 1) as f32 * ROW_PITCH + ROW_H;
+            assert!(room(last, clip_h(items)) >= GAP_S, "clipboard with {items} items");
+        }
+        assert_eq!((clip_rows(0), clip_rows(200)), (3, 9));
         assert!(room(list(APPS_TOP), OPEN_H) >= GAP_S, "apps");
         assert!(room(list(APPS_TOP + ROW_PITCH) - ROW_PITCH, OPEN_H) >= GAP_S, "apps with the leftovers banner");
         assert!(room(TOP + 90.0, OPEN_H) >= GAP_S, "shelf");

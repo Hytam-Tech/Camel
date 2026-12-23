@@ -63,21 +63,45 @@ pub(crate) fn load_dlls_from_system32_only() {
 
 /// Set by the hotkey callback. With an event handler installed the crate's channel stays empty.
 pub(crate) static HOTKEY_PRESSED: AtomicBool = AtomicBool::new(false);
+pub(crate) static CLIP_HOTKEY_PRESSED: AtomicBool = AtomicBool::new(false);
 
-/// The press only sets the flag; the window's ticker reads it on its next wake-up, which is at most 100 ms away
-/// (eframe's own idle loop polled every 250 ms, so this is no slower than before).
-pub(crate) fn register_hotkey(enabled: bool) -> Option<(GlobalHotKeyManager, HotKey)> {
-    let mgr = GlobalHotKeyManager::new().ok()?;
-    let hk = HotKey::new(Some(HkMods::ALT), Code::Space);
-    if enabled {
-        mgr.register(hk).ok()?;
+/// Alt+Space for Spotlight and Alt+Shift+V for the clipboard list. Windows itself uses neither for a paste (Win+V is
+/// its own history), and Ctrl+Shift+V and Ctrl+Alt+V are taken by browsers, terminals and Office.
+pub(crate) struct Hotkeys {
+    mgr: GlobalHotKeyManager,
+    spotlight: HotKey,
+    clipboard: HotKey,
+}
+
+impl Hotkeys {
+    /// The press only sets a flag; the window's ticker reads it on its next wake-up, which is at most 100 ms away
+    /// (eframe's own idle loop polled every 250 ms, so this is no slower than before).
+    pub(crate) fn new() -> Option<Self> {
+        let mgr = GlobalHotKeyManager::new().ok()?;
+        let spotlight = HotKey::new(Some(HkMods::ALT), Code::Space);
+        let clipboard = HotKey::new(Some(HkMods::ALT | HkMods::SHIFT), Code::KeyV);
+        let clip_id = clipboard.id();
+        GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
+            if e.state == HotKeyState::Pressed {
+                let flag = if e.id == clip_id { &CLIP_HOTKEY_PRESSED } else { &HOTKEY_PRESSED };
+                flag.store(true, Ordering::Relaxed);
+            }
+        }));
+        Some(Self { mgr, spotlight, clipboard })
     }
-    GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-        if e.state == HotKeyState::Pressed {
-            HOTKEY_PRESSED.store(true, Ordering::Relaxed);
-        }
-    }));
-    Some((mgr, hk))
+
+    pub(crate) fn set_spotlight(&self, on: bool) -> bool {
+        self.set(self.spotlight, on)
+    }
+
+    pub(crate) fn set_clipboard(&self, on: bool) -> bool {
+        self.set(self.clipboard, on)
+    }
+
+    /// False when Windows refused, which for switching on means another program has the keys.
+    fn set(&self, key: HotKey, on: bool) -> bool {
+        if on { self.mgr.register(key) } else { self.mgr.unregister(key) }.is_ok()
+    }
 }
 
 pub(crate) struct Tray {

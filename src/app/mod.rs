@@ -10,16 +10,14 @@ pub(crate) mod prelude;
 mod spotlight_view;
 pub(crate) mod widgets;
 
-use crate::platform::{self, HOTKEY_PRESSED, Tray};
+use crate::platform::{self, CLIP_HOTKEY_PRESSED, HOTKEY_PRESSED, Hotkeys, Tray};
 use crate::prelude::*;
 use crate::settings::{self, Settings};
 use crate::{
-    actions, agents, apps, channels, clipboard, downloads, focus, media, mixer, monitor, notes, ocr, plugins, radios, reminders, router, spotlight, system,
-    update, weather,
+    actions, agents, apps, channels, clipboard, downloads, focus, media, mixer, monitor, notes, ocr, paste, plugins, radios, reminders, router, spotlight,
+    system, update, weather,
 };
 use chrono::Local;
-use global_hotkey::GlobalHotKeyManager;
-use global_hotkey::hotkey::HotKey;
 use pages::clock::month_rows;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -81,7 +79,7 @@ fn tab_label(t: Tab) -> &'static str {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Tab {
     Media,
     Shelf,
@@ -224,6 +222,7 @@ pub(crate) struct Notch {
     hidden: bool,
     topmost_at: Instant,
     art_tex: Option<(Arc<media::Art>, egui::TextureHandle, Color32)>,
+    logo_tex: Option<(Arc<media::Art>, egui::TextureHandle)>,
     mixer: Option<mixer::Mixer>,
     mixer_at: Instant,
     /// An app name being dragged to another mixer channel: its key and the name to show.
@@ -234,6 +233,14 @@ pub(crate) struct Notch {
     /// Thumbnail textures of the pictures in the history, by picture id.
     clip_thumbs: std::collections::HashMap<u64, egui::TextureHandle>,
     clip_scroll: usize,
+    clip_query: String,
+    /// The row Enter pastes, counted in the filtered list.
+    clip_sel: usize,
+    /// When the hotkey opened the clipboard page. It stays open without the pointer until it is closed or loses focus.
+    clip_opened: Option<Instant>,
+    /// The last window in front that is not Camel's: where a picked item is pasted.
+    last_app: Option<paste::Target>,
+    paste: Option<paste::Paste>,
     focus: focus::Focus,
     /// Text being typed into the timer, and whether the field was just opened (it takes focus once).
     timer_edit: Option<(String, bool)>,
@@ -263,7 +270,7 @@ pub(crate) struct Notch {
     spot_icon_tx: std::sync::mpsc::Sender<IconReply>,
     spot_icon_rx: std::sync::mpsc::Receiver<IconReply>,
     index: spotlight::Index,
-    hotkey: Option<(GlobalHotKeyManager, HotKey)>,
+    hotkey: Option<Hotkeys>,
     tray: Tray,
     /// 24-hour clock and the Windows animation setting, read from Windows every few seconds.
     h24: bool,
@@ -340,9 +347,14 @@ impl Notch {
         let plugins = plugins::Service::spawn(settings.plugins);
         let record = apps::load_record();
         let tray = platform::make_tray(settings.minimal);
-        let hotkey = platform::register_hotkey(settings.spotlight);
+        let hotkey = Hotkeys::new();
+        if settings.spotlight
+            && let Some(h) = &hotkey
+        {
+            h.set_spotlight(true);
+        }
         let (icon_tx, icon_rx) = std::sync::mpsc::channel();
-        Self {
+        let mut notch = Self {
             media: media::spawn(settings.lyrics),
             monitor: monitor::Monitor::new(),
             settings,
@@ -367,6 +379,7 @@ impl Notch {
             hidden: false,
             topmost_at: Instant::now(),
             art_tex: None,
+            logo_tex: None,
             mixer: None,
             mixer_at: Instant::now(),
             mixer_drag: None,
@@ -375,6 +388,11 @@ impl Notch {
             history: clipboard::History::default(),
             clip_thumbs: Default::default(),
             clip_scroll: 0,
+            clip_query: String::new(),
+            clip_sel: 0,
+            clip_opened: None,
+            last_app: None,
+            paste: None,
             focus: focus::Focus::new(25),
             timer_edit: None,
             apps: None,
@@ -446,6 +464,18 @@ impl Notch {
             update_at: None,
             update_asked: false,
             update_announced: None,
+        };
+        if notch.settings.clipboard_toast {
+            notch.set_clip_hotkey(true);
+        }
+        notch
+    }
+
+    /// The clipboard hotkey exists only while the history is on.
+    fn set_clip_hotkey(&mut self, on: bool) {
+        let done = self.hotkey.as_ref().is_some_and(|h| h.set_clipboard(on));
+        if on && !done {
+            self.show_toast(ToastIcon::Clipboard, "Alt+Shift+V is not available", "Another program uses it".to_owned());
         }
     }
 
@@ -458,6 +488,7 @@ impl Notch {
     }
 
     fn show_toast(&mut self, icon: ToastIcon, title: &str, body: String) {
+        dock_view::record(icon, title, &body);
         self.toast = Some(Toast { icon, title: title.to_owned(), body, until: Instant::now() + Duration::from_millis(2800), level: None });
     }
 
@@ -547,7 +578,7 @@ impl Notch {
                 self.show_toast(ToastIcon::Clipboard, "Diagnostics copied", "Paste it into a bug report".to_owned());
             }
             CopyText(text) => {
-                let short = shorten(&clipboard::one_line(&text, 60), 40);
+                let short = shorten(&clipboard::preview(&text, 60), 40);
                 if let Ok(mut c) = arboard::Clipboard::new() {
                     let _ = c.set_text(text);
                 }
@@ -640,6 +671,17 @@ impl Notch {
         }
     }
 
+    fn sync_logo(&mut self, ctx: &egui::Context, logo: &Option<Arc<media::Art>>) {
+        match (logo, &self.logo_tex) {
+            (Some(a), Some((cur, _))) if Arc::ptr_eq(a, cur) => {}
+            (Some(a), _) => {
+                let img = egui::ColorImage::from_rgba_unmultiplied(a.size, &a.rgba);
+                self.logo_tex = Some((a.clone(), ctx.load_texture("logo", img, egui::TextureOptions::LINEAR)));
+            }
+            (None, _) => self.logo_tex = None,
+        }
+    }
+
     fn apply_settings(&mut self, ctx: &egui::Context, before: &Settings) {
         ui::set_accent(self.settings.accent);
         if self.settings.autostart != before.autostart && !settings::set_autostart(self.settings.autostart) {
@@ -669,17 +711,54 @@ impl Notch {
         if s.lyrics != before.lyrics {
             self.media.lyrics.enabled.store(s.lyrics, Ordering::Relaxed);
         }
-        if s.spotlight != before.spotlight {
-            if let Some((mgr, hk)) = &self.hotkey {
-                let _ = if s.spotlight { mgr.register(*hk) } else { mgr.unregister(*hk) };
-            } else if s.spotlight {
-                self.hotkey = platform::register_hotkey(true);
-            }
+        if s.spotlight != before.spotlight
+            && let Some(h) = &self.hotkey
+        {
+            h.set_spotlight(s.spotlight);
         }
         s.save();
+        if self.settings.clipboard_toast != before.clipboard_toast {
+            self.set_clip_hotkey(self.settings.clipboard_toast);
+        }
+    }
+
+    fn reset_clipboard_page(&mut self) {
+        (self.clip_scroll, self.clip_sel) = (0, 0);
+        self.clip_query.clear();
+        self.history.hide_secrets();
+    }
+
+    fn open_clipboard(&mut self, ctx: &egui::Context) {
+        (self.spot.open, self.paste) = (false, None);
+        self.tab = Tab::Clipboard;
+        self.reset_clipboard_page();
+        self.clip_opened = Some(Instant::now());
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    /// Closes the list without pasting and gives the keyboard back to the app that had it.
+    pub(crate) fn close_clipboard(&mut self) {
+        self.clip_opened = None;
+        if let Some(app) = self.last_app {
+            app.bring_front();
+        }
+    }
+
+    /// Finishes a paste once the other app has the keyboard again.
+    fn poll_paste(&mut self) {
+        let Some(end) = self.paste.as_mut().and_then(paste::Paste::poll) else { return };
+        self.paste = None;
+        let why = match end {
+            paste::Outcome::Pasted => return,
+            paste::Outcome::Blocked => "That app runs as administrator. Press Ctrl+V",
+            paste::Outcome::Lost => "Press Ctrl+V where you want it",
+        };
+        self.show_toast(ToastIcon::Clipboard, "Copied, not pasted", why.to_owned());
     }
 
     fn open_spotlight(&mut self, ctx: &egui::Context) {
+        self.clip_opened = None;
         self.spot = Spot { open: true, opened_at: Some(Instant::now()), ..Spot::default() };
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -687,7 +766,7 @@ impl Notch {
 
     fn poll_window(&mut self, ctx: &egui::Context) {
         self.feed_dock();
-        let fullscreen = self.settings.hide_fullscreen && monitor::fullscreen_app() && !self.spot.open;
+        let fullscreen = self.settings.hide_fullscreen && monitor::fullscreen_app() && !self.spot.open && self.clip_opened.is_none();
         if self.settings.always_on_top && !fullscreen && self.topmost_at.elapsed() > Duration::from_secs(1) {
             self.topmost_at = Instant::now();
             monitor::keep_on_top();
@@ -701,13 +780,28 @@ impl Notch {
     /// The dock runs in its own window and shows what the notch already watches: it follows the settings from here,
     /// whichever path changed them, and its media buttons come back through here to the one media service.
     fn feed_dock(&mut self) {
+        if dock_view::wants_info() {
+            self.monitor.refresh_detail(false);
+        }
         let s = &self.settings;
         let m = if s.dock && s.dock_media { Some(self.media.state()) } else { None };
         let stats = &self.monitor.stats;
         let weather = match self.weather.status() {
-            weather::Status::Ready(w) if s.dock_weather && s.weather => Some((w.temp, w.code)),
+            weather::Status::Ready(w) if s.weather => Some(w),
             _ => None,
         };
+        let battery = stats.battery.map(|b| (b, stats.charging));
+        let detail = &self.monitor.detail;
+        // always there, so the panel has something to show the moment it opens
+        let info = s.dock.then(|| dock_view::Info {
+            battery,
+            cpu: stats.cpu,
+            ram: stats.ram,
+            ram_gb: stats.ram_gb,
+            rates: (detail.current && dock_view::wants_info()).then_some((detail.net_down, detail.net_up, detail.disk)),
+            drives: detail.drives.clone(),
+            weather: weather.clone(),
+        });
         dock_view::publish(dock_view::Feed {
             on: s.dock,
             hide_fullscreen: s.hide_fullscreen,
@@ -715,17 +809,30 @@ impl Notch {
             autohide: s.dock_autohide,
             volume: s.dock_volume,
             network: s.dock_network,
-            battery: if s.dock_battery { stats.battery.map(|b| (b, stats.charging)) } else { None },
-            media: m.filter(|m| !m.title.is_empty()).map(|m| (m.title, m.artist, m.playing)),
-            weather,
+            battery: battery.filter(|_| s.dock_battery),
+            media: m.filter(|m| !m.title.is_empty()).map(|m| (m.title, m.artist, m.playing, m.logo)),
+            weather: weather.filter(|_| s.dock_weather).map(|w| (w.temp, w.code)),
             readings: s.dock_readings.then_some((stats.cpu, stats.ram)),
+            tray: s.dock_tray,
+            info,
         });
+        if let Some(tab) = dock_view::take_page() {
+            self.tab = tab;
+            self.force_open_until = Instant::now() + Duration::from_secs(6);
+        }
         for cmd in dock_view::take_media_commands() {
             self.media.send(cmd);
         }
     }
 
     fn poll_hotkey(&mut self, ctx: &egui::Context) {
+        if CLIP_HOTKEY_PRESSED.swap(false, Ordering::Relaxed) {
+            if self.clip_opened.is_some() {
+                self.close_clipboard();
+            } else {
+                self.open_clipboard(ctx);
+            }
+        }
         if !HOTKEY_PRESSED.swap(false, Ordering::Relaxed) {
             return;
         }
@@ -790,7 +897,7 @@ impl Notch {
         let body = match monitor::read_clipboard() {
             monitor::Clip::Text(t) => {
                 self.history.push_text(&t);
-                clipboard::one_line(&t, 200)
+                clipboard::preview(&t, 200)
             }
             monitor::Clip::Image { w, h, rgba } => match clipboard::make_pic(w, h, rgba) {
                 Some(pic) => {
@@ -935,23 +1042,23 @@ impl Notch {
                 if let Ok(mut c) = arboard::Clipboard::new() {
                     let _ = c.set_text(text.clone());
                 }
-                self.show_toast(ToastIcon::Clipboard, "Text copied", shorten(&clipboard::one_line(&text, 60), 40));
+                self.show_toast(ToastIcon::Clipboard, "Text copied", shorten(&clipboard::preview(&text, 60), 40));
             }
             Ok(_) => self.show_toast(ToastIcon::Clipboard, "No text found", "Nothing readable in that picture".to_owned()),
             Err(e) => self.show_toast(ToastIcon::Clipboard, "Could not read the picture", shorten(&e, 44)),
         }
     }
 
-    /// Shows the toasts the plugins asked for.
+    /// Shows the toasts the plugins asked for. Of several at once the last one stays on screen; the dock keeps them all.
     fn poll_plugins(&mut self) {
-        if let Some((title, body)) = self.plugins.take_toasts().pop() {
+        for (title, body) in self.plugins.take_toasts() {
             self.show_toast(ToastIcon::Apps, &title, body);
         }
     }
 
     /// Tells when a browser download is done.
     fn poll_downloads(&mut self) {
-        if let Some(name) = self.downloads.take_finished().pop() {
+        for name in self.downloads.take_finished() {
             self.show_toast(ToastIcon::Download, "Download finished", shorten(&name, 40));
         }
     }
@@ -960,16 +1067,16 @@ impl Notch {
     fn poll_agents(&mut self) {
         use agents::Status;
         let now = self.agents.sessions();
-        let mut news = None;
+        let mut news = Vec::new();
         for s in &now {
             match (self.agents_seen.insert(s.id.clone(), s.status), s.status) {
-                (Some(Status::Working), Status::Done) => news = Some(("Claude is done", s)),
-                (Some(Status::Working), Status::Waiting) => news = Some(("Claude needs you", s)),
+                (Some(Status::Working), Status::Done) => news.push(("Claude is done", s)),
+                (Some(Status::Working), Status::Waiting) => news.push(("Claude needs you", s)),
                 _ => {}
             }
         }
         self.agents_seen.retain(|id, _| now.iter().any(|s| &s.id == id));
-        if let Some((title, s)) = news {
+        for (title, s) in news {
             self.show_toast(ToastIcon::Agent, title, shorten(&s.project, 36));
         }
     }
@@ -1029,7 +1136,9 @@ impl Notch {
                 bump(&mut self.tasks_scroll, self.reminders.list().len().saturating_sub(3));
             }
             if step != 0 && self.tab == Tab::Clipboard {
-                bump(&mut self.clip_scroll, self.history.items().len().saturating_sub(3));
+                // three rows a notch: this list is long
+                let n = self.history.items().len();
+                (0..3).for_each(|_| bump(&mut self.clip_scroll, n.saturating_sub(clip_rows(n))));
             }
         }
     }
@@ -1048,8 +1157,12 @@ impl Notch {
                     MIXER_H
                 } else if self.tab == Tab::Stats {
                     STATS_H
-                } else if self.tab == Tab::Settings && matches!(self.settings_page, 0 | 3) {
+                } else if self.tab == Tab::Clipboard {
+                    clip_h(self.history.items().len())
+                } else if self.tab == Tab::Settings && self.settings_page == 0 {
                     SETTINGS_GENERAL_H
+                } else if self.tab == Tab::Settings && self.settings_page == 3 {
+                    SETTINGS_DOCK_H
                 } else if self.tab == Tab::Clock && month_rows(Local::now().date_naive()) > 5 {
                     OPEN_H + 14.0
                 } else {
@@ -1162,6 +1275,10 @@ impl Notch {
             self.group_last[g] = self.tab;
         }
         self.tab_at = Instant::now();
+        self.reset_clipboard_page();
+        if self.tab != Tab::Clipboard {
+            self.clip_opened = None;
+        }
         (self.apps, self.startups, self.apps_scroll, self.timer_edit) = (None, None, 0, None);
         if self.tab == Tab::Settings {
             self.settings.autostart = settings::autostart_enabled();
@@ -1191,6 +1308,8 @@ impl crate::gui::window::App for Notch {
     /// Runs while the window is hidden too, unlike `ui`.
     fn logic(&mut self, ctx: &egui::Context) {
         ctx.request_repaint_after(Duration::from_millis(250));
+        // before anything can bring Camel to the front
+        self.last_app = paste::Target::in_front().or(self.last_app);
         self.poll_window(ctx);
         self.poll_hotkey(ctx);
         self.poll_tray(ctx);
@@ -1206,6 +1325,8 @@ impl crate::gui::window::App for Notch {
         self.poll_downloads();
         self.poll_plugins();
         self.poll_ocr();
+        // after the clipboard, so its "Copied" does not replace the reason a paste did not happen
+        self.poll_paste();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui) {
@@ -1215,6 +1336,7 @@ impl crate::gui::window::App for Notch {
         self.last_frame = now;
         let m = self.media.state();
         self.sync_art(&ctx, &m.art);
+        self.sync_logo(&ctx, &m.logo);
         self.note_player(&m.source);
         if self.toast.as_ref().is_some_and(|t| t.until < now) {
             self.toast = None;
@@ -1257,7 +1379,7 @@ impl crate::gui::window::App for Notch {
             }
         }
 
-        let want_open = (near && (self.settings.hover_expand || self.pinned)) || hovered_files > 0 || now < self.force_open_until;
+        let want_open = (near && (self.settings.hover_expand || self.pinned)) || hovered_files > 0 || now < self.force_open_until || self.clip_opened.is_some();
         let mode = if self.spot.open {
             Mode::Spot
         } else if want_open {
@@ -1270,6 +1392,9 @@ impl crate::gui::window::App for Notch {
         if mode != self.mode {
             self.prev_mode = self.mode;
             self.mode = mode;
+            if self.prev_mode == Mode::Open {
+                self.reset_clipboard_page();
+            }
             self.mode_at = now;
         }
 
@@ -1278,6 +1403,9 @@ impl crate::gui::window::App for Notch {
         }
         if mode == Mode::Spot && focused == Some(false) && self.spot.opened_at.is_some_and(|t| t.elapsed() > Duration::from_millis(400)) {
             self.spot.open = false;
+        }
+        if focused == Some(false) && self.clip_opened.is_some_and(|t| t.elapsed() > Duration::from_millis(400)) {
+            self.clip_opened = None;
         }
 
         let (target, shape_moving) = self.fit_window(&ctx, mode, dt);

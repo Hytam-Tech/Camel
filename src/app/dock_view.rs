@@ -1,21 +1,27 @@
 //! The dock that replaces the Windows taskbar: a floating bar at the bottom centre of the main screen with Start, the
-//! pinned and running programs (with live window previews), a status cluster, quick settings, notifications, the clock
-//! and show desktop. Built with GPUI Kit components in a window of its own; `features::dock` decides what it shows and
-//! `services::taskbar` does what it asks of Windows.
+//! pinned and running programs (with live window previews), a status cluster whose buttons open Camel's own panels
+//! (`flyouts`), the clock and show desktop. Built with GPUI Kit components in a window of its own; `features::dock` decides
+//! what it shows and `services::taskbar` does what it asks of Windows.
 //!
 //! The notch owns the settings and the services (media, battery, weather, CPU) and hands the dock a `Feed` every tick;
 //! the dock's own ticker notices, hides or gives back the taskbar, and shows or hides itself.
 
+mod flyouts;
+
+use self::flyouts::{Flyout, Panels, battery_glyph, volume_glyph};
+pub(crate) use self::flyouts::{Info, wants_info};
+pub(in crate::app) use self::flyouts::{record, take_page};
 use crate::dock::{self, Click, Item, Target};
 use crate::{media, mixer, monitor, shell_icon, taskbar, ui};
 use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, Placement, Sizable as _, Theme, ThemeMode, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, AppContext as _, AssetSource, Bounds, Context, DismissEvent, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent,
-    ObjectFit, ParentElement as _, Pixels, Render, RenderImage, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Task, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, img, prelude::FluentBuilder as _, px, rems, size,
+    AnyElement, AppContext as _, AssetSource, Bounds, Context, DismissEvent, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement as _, Pixels, Render, RenderImage, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, img, prelude::FluentBuilder as _, px,
+    rems, size,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -36,11 +42,15 @@ pub(crate) struct Feed {
     /// Percent and whether it is charging.
     pub(crate) battery: Option<(u8, bool)>,
     /// Title, artist and whether it plays.
-    pub(crate) media: Option<(String, String, bool)>,
+    pub(crate) media: Option<(String, String, bool, Option<Arc<media::Art>>)>,
     /// Degrees and the WMO weather code.
     pub(crate) weather: Option<(f32, u8)>,
     /// CPU and memory use in percent.
     pub(crate) readings: Option<(f32, f32)>,
+    /// The button that shows the other programs' tray icons.
+    pub(crate) tray: bool,
+    /// What the system panel shows, while it is open.
+    pub(crate) info: Option<Info>,
 }
 
 static FEED: Mutex<Option<Feed>> = Mutex::new(None);
@@ -97,7 +107,15 @@ gpui_kit::assets::icon_assets!(
         Pin,
         PinOff,
         ShieldCheck,
-        X
+        X,
+        Bluetooth,
+        Download,
+        Lock,
+        Timer,
+        WifiHigh,
+        WifiLow,
+        WifiZero,
+        EthernetPort
     ]
 );
 
@@ -172,6 +190,8 @@ pub(crate) struct DockView {
     on: bool,
     shown: bool,
     feed: Feed,
+    /// The playing app's icon, ready to draw.
+    logo: Option<Arc<RenderImage>>,
     pins: Vec<Target>,
     items: Vec<Item>,
     order: Vec<String>,
@@ -188,6 +208,8 @@ pub(crate) struct DockView {
     master: Option<mixer::Master>,
     volume: Option<(f32, bool)>,
     online: Option<bool>,
+    wired: bool,
+    online_rx: Option<std::sync::mpsc::Receiver<(Option<bool>, bool)>>,
     /// Sizes measured while painting, in window coordinates: the bar, each button, the preview panel, each preview.
     bar: Rc<Cell<Bounds<Pixels>>>,
     slots: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
@@ -210,8 +232,11 @@ pub(crate) struct DockView {
     preview: Option<String>,
     thumbs: Vec<(isize, taskbar::Thumb, (i32, i32))>,
     fitted: (f32, f32, i32, i32),
-    /// The part of the window that is drawn and takes the pointer, as left, top, right, bottom in its own pixels.
-    clip: Option<[i32; 4]>,
+    /// The parts of the window that are drawn and take the pointer, each as left, top, right, bottom in its own pixels.
+    clip: Vec<[i32; 4]>,
+    panels: Panels,
+    /// Stands in for the taskbar to receive the programs' tray icons, while the dock shows them.
+    tray_host: Option<crate::tray::Host>,
     reserved: Option<(isize, i32)>,
     ticks: u32,
     _ticker: Task<()>,
@@ -271,12 +296,15 @@ impl DockView {
             icons: HashMap::new(),
             icon_tx,
             icon_rx,
+            logo: None,
             clock: (String::new(), String::new()),
             h24: crate::system::use_24h(),
             accent: ui::accent_color(),
             master: None,
             volume: None,
             online: None,
+            wired: false,
+            online_rx: None,
             bar: Rc::new(Cell::new(Bounds::default())),
             slots: Rc::new(RefCell::new(HashMap::new())),
             panel: Rc::new(Cell::new(Bounds::default())),
@@ -293,7 +321,9 @@ impl DockView {
             preview: None,
             thumbs: Vec::new(),
             fitted: (0.0, 0.0, 0, 0),
-            clip: None,
+            clip: Vec::new(),
+            panels: Panels::new(cx.focus_handle()),
+            tray_host: None,
             reserved: None,
             ticks: 0,
             _ticker: ticker,
@@ -304,6 +334,10 @@ impl DockView {
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let feed = FEED.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default();
         let mut changed = feed != self.feed;
+        let art = |f: &Feed| f.media.as_ref().and_then(|m| m.3.clone());
+        if art(&feed) != art(&self.feed) {
+            self.logo = art(&feed).and_then(|a| render_image((a.size, a.rgba.clone()), a.size[0] as u32));
+        }
         self.feed = feed;
         if self.feed.on != self.on {
             self.on = self.feed.on;
@@ -317,6 +351,8 @@ impl DockView {
                 self.pins = dock::load_pins();
             } else {
                 self.close_preview();
+                self.tray_host = None;
+                self.online_rx = None;
                 taskbar::unreserve(self.hwnd);
                 self.reserved = None;
                 taskbar::restore();
@@ -328,20 +364,29 @@ impl DockView {
             return;
         }
         self.ticks = self.ticks.wrapping_add(1);
+        if !self.feed.tray {
+            self.tray_host = None;
+        } else if self.tray_host.is_none() && self.ticks % 50 == 1 {
+            self.tray_host = crate::tray::Host::start();
+        }
         if self.ticks % 10 == 1 {
             // Explorer brings its taskbar back after it restarts, a screen is added, or the setting is changed in
             // Windows; once a second is soon enough and costs nothing when there is nothing to do
             taskbar::hide();
             set_topmost(self.hwnd);
-            let online = if self.feed.network { crate::system::Network::new().and_then(|n| n.online()) } else { None };
-            changed |= online != self.online;
-            self.online = online;
             if self.ticks % 50 == 1 {
                 // a new default output (headphones) is picked up here
                 self.master = mixer::Master::new();
                 self.h24 = crate::system::use_24h();
             }
         }
+        if !self.feed.network {
+            self.online_rx = None;
+        } else if let Some((online, wired)) = self.online_rx.get_or_insert_with(crate::system::watch_online).try_iter().last() {
+            changed |= (online, wired) != (self.online, self.wired);
+            (self.online, self.wired) = (online, wired);
+        }
+        changed |= self.tick_flyout(window, cx);
         let volume = if self.feed.volume { self.master.as_ref().and_then(mixer::Master::read) } else { None };
         changed |= volume != self.volume;
         self.volume = volume;
@@ -381,8 +426,13 @@ impl DockView {
         }
 
         let fullscreen = self.feed.hide_fullscreen && monitor::fullscreen_app();
-        let reveal =
-            !self.feed.autohide || self.menu_open.get() || over_bar || over_preview || (self.shown && self.away < LEAVE_TICKS) || taskbar::pointer_at_bottom();
+        let reveal = !self.feed.autohide
+            || self.panels.open.is_some()
+            || self.menu_open.get()
+            || over_bar
+            || over_preview
+            || (self.shown && self.away < LEAVE_TICKS)
+            || taskbar::pointer_at_bottom();
         self.show(!fullscreen && reveal, window);
 
         if self.ticks.is_multiple_of(3) {
@@ -451,6 +501,7 @@ impl DockView {
         self.shown = show;
         if !show {
             self.close_preview();
+            self.close_flyout();
         }
         use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
         let _ = unsafe { ShowWindow(handle(self.hwnd), if show { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
@@ -461,7 +512,7 @@ impl DockView {
     }
 
     fn open_preview(&mut self, key: &str, cx: &mut Context<Self>) {
-        if self.preview.as_deref() == Some(key) || self.menu_open.get() {
+        if self.preview.as_deref() == Some(key) || self.menu_open.get() || self.panels.open.is_some() {
             return;
         }
         let has_windows = self.items.iter().any(|i| i.key == key && !i.windows.is_empty());
@@ -513,8 +564,8 @@ impl DockView {
     /// Gives the window one size, the screen's width and room above the bar for previews, menus and tooltips, stands
     /// it on the bottom edge of the main screen, and reserves the bar's strip so maximized windows end above it (unless
     /// the dock hides itself). The window is never resized on hover: a resize shows the old picture stretched for a
-    /// frame, and leaves what was measured in it behind. Instead its region is cut down to the bar while nothing is
-    /// open, so the see-through part does not take the clicks meant for what is behind it.
+    /// frame, and leaves what was measured in it behind. Instead its region is cut down to the bar, and to an open panel,
+    /// so the see-through part does not take the clicks meant for what is behind it.
     fn fit(&mut self, window: &mut Window) {
         let bar = self.bar.get();
         if bar.size.width <= px(0.0) {
@@ -526,12 +577,14 @@ impl DockView {
         // the bar floats this far above the screen edge, and the same around its sides for its shadow
         let margin = rem * 0.5;
         let base_h = f32::from(bar.size.height) + 2.0 * margin;
-        let (w, h) = ((m.right - m.left) as f32 / scale, base_h + rem * 13.0);
+        // never the whole screen: a window that covers it counts as a full-screen app
+        let tallest = (m.bottom - m.top) as f32 / scale * 0.95;
+        let (w, h) = ((m.right - m.left) as f32 / scale, (base_h + rem * flyouts::ROOM).min(tallest));
         let phys = |v: f32| (v * scale).round() as i32;
         let (x, y) = (m.left, m.bottom - phys(h));
         if self.fitted != (w, h, x, y) {
             self.fitted = (w, h, x, y);
-            self.clip = None;
+            self.clip.clear();
             window.resize(size(px(w), px(h)));
             use windows::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SetWindowPos};
             let _ = unsafe { SetWindowPos(handle(self.hwnd), Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE) };
@@ -539,15 +592,26 @@ impl DockView {
         // open while anything still sticks out of the bar, the icons on their way back down included
         let magnified = self.scales.values().any(|s| *s > 1.0);
         let open = self.hovered || magnified || self.preview.is_some() || self.menu_open.get();
-        let clip = if open {
-            [0, 0, phys(w), phys(h)]
+        let mut clip = vec![if open {
+            // previews, menus and tooltips need this much; a panel brings its own rectangle
+            [0, phys((h - base_h - rem * 13.0).max(0.0)), phys(w), phys(h)]
         } else {
             let (left, top) = (f32::from(bar.origin.x), f32::from(bar.origin.y));
             [phys(left - margin), phys(top - margin), phys(left + f32::from(bar.size.width) + margin), phys(h)]
-        };
-        if self.clip != Some(clip) {
-            self.clip = Some(clip);
-            set_region(self.hwnd, clip);
+        }];
+        if self.panels.open.is_some() {
+            let p = self.panels.rect.get();
+            clip.push(if p.size.width > px(0.0) {
+                let (left, top) = (f32::from(p.origin.x), f32::from(p.origin.y));
+                [phys(left - margin), phys(top - margin), phys(left + f32::from(p.size.width) + margin), phys(top + f32::from(p.size.height) + margin)]
+            } else {
+                // not painted yet, so where it goes is not known
+                [0, 0, phys(w), phys(h)]
+            });
+        }
+        if self.clip != clip {
+            set_region(self.hwnd, &clip);
+            self.clip = clip;
         }
         let want = (!self.feed.autohide).then(|| (taskbar::tray_id(), phys(base_h)));
         if want != self.reserved {
@@ -599,7 +663,7 @@ impl DockView {
 
     fn scale_of(&self, key: &str, slot: f32) -> f32 {
         match (self.pointer_x, self.rest.get(key)) {
-            (Some(x), Some(rest)) if !self.menu_open.get() => magnify((x - rest) / slot),
+            (Some(x), Some(rest)) if !self.menu_open.get() && self.panels.open.is_none() => magnify((x - rest) / slot),
             _ => 1.0,
         }
     }
@@ -838,15 +902,19 @@ impl DockView {
 
     /// Volume, battery, network, now playing, weather and CPU and RAM, each only when its switch is on and it has
     /// something to show.
-    fn status(&self, c: Colors, slot: f32) -> Vec<AnyElement> {
+    fn status(&self, c: Colors, slot: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        if let Some((title, artist, playing)) = &self.feed.media {
+        if self.feed.tray {
+            out.push(self.panel_button(status_button("dock-tray-icons", Glyph::ChevronUp, "Tray icons", slot), Flyout::Tray, cx).into_any_element());
+        }
+        if let Some((title, artist, playing, _)) = &self.feed.media {
             let line = if artist.is_empty() { title.clone() } else { format!("{artist} – {title}") };
             out.push(
                 h_flex()
                     .id("dock-media")
                     .gap_0p5()
                     .items_center()
+                    .children(self.logo.clone().map(|logo| img(logo).size_4()))
                     .child(div().max_w(rems(7.0)).px_1().text_xs().truncate().child(line))
                     .child(media_button("dock-media-prev", Glyph::SkipBack, "Previous", media::Cmd::Prev))
                     .child(media_button(
@@ -860,17 +928,14 @@ impl DockView {
             );
         }
         if let Some((temp, code)) = self.feed.weather {
-            out.push(
-                Button::new("dock-weather")
-                    .ghost()
-                    .h(rems(slot))
-                    .px_1()
-                    .tooltip(crate::weather::describe(code))
-                    .tooltip_placement(Placement::Top)
-                    .child(h_flex().gap_1().items_center().child(Icon::new(weather_glyph(code)).size_4()).child(div().text_sm().child(format!("{temp:.0}°"))))
-                    .on_click(|_, _, _| taskbar::press_win(Some(b'W')))
-                    .into_any_element(),
-            );
+            let button = Button::new("dock-weather")
+                .ghost()
+                .h(rems(slot))
+                .px_1()
+                .tooltip(crate::weather::describe(code))
+                .tooltip_placement(Placement::Top)
+                .child(h_flex().gap_1().items_center().child(Icon::new(weather_glyph(code)).size_4()).child(div().text_sm().child(format!("{temp:.0}°"))));
+            out.push(self.panel_button(button, Flyout::System, cx).into_any_element());
         }
         if let Some((cpu, ram)) = self.feed.readings {
             out.push(
@@ -886,24 +951,16 @@ impl DockView {
         }
         if self.feed.network {
             let (glyph, tip) = match self.online {
-                Some(false) => (Glyph::WifiOff, "No internet"),
+                Some(false) if !self.wired => (Glyph::WifiOff, "No internet"),
+                Some(false) => (Glyph::EthernetPort, "Ethernet, no internet"),
+                _ if self.wired => (Glyph::EthernetPort, "Connected by Ethernet"),
                 Some(true) => (Glyph::Wifi, "Connected to the internet"),
                 None => (Glyph::Wifi, "Network"),
             };
-            out.push(status_button("dock-network", glyph, tip, slot).on_click(|_, _, _| taskbar::press_win(Some(b'A'))).into_any_element());
+            out.push(self.panel_button(status_button("dock-network", glyph, tip, slot), Flyout::Wifi, cx).into_any_element());
         }
         if let Some((level, muted)) = self.volume {
-            let glyph = match level {
-                _ if muted || level <= 0.0 => Glyph::VolumeX,
-                l if l < 0.34 => Glyph::Volume,
-                l if l < 0.67 => Glyph::Volume1,
-                _ => Glyph::Volume2,
-            };
-            let tip = if muted {
-                "Muted. Scroll to change, click to unmute".to_owned()
-            } else {
-                format!("Volume {:.0}%. Scroll to change, click to mute", level * 100.0)
-            };
+            let tip = if muted { "Muted. Scroll to change".to_owned() } else { format!("Volume {:.0}%. Scroll to change", level * 100.0) };
             out.push(
                 div()
                     .id("dock-volume-scroll")
@@ -916,34 +973,20 @@ impl DockView {
                             m.set_level(now + 0.02 * dy.signum());
                         }
                     })
-                    .child(status_button("dock-volume", glyph, &tip, slot).on_click(move |_, _, _| {
-                        if let Some(m) = mixer::Master::new() {
-                            m.set_muted(!muted);
-                        }
-                    }))
+                    .child(self.panel_button(status_button("dock-volume", volume_glyph(level, muted), &tip, slot), Flyout::Sound, cx))
                     .into_any_element(),
             );
         }
         if let Some((pct, charging)) = self.feed.battery {
-            let glyph = match pct {
-                _ if charging => Glyph::BatteryCharging,
-                0..=15 => Glyph::BatteryWarning,
-                16..=40 => Glyph::BatteryLow,
-                41..=75 => Glyph::BatteryMedium,
-                _ => Glyph::BatteryFull,
-            };
-            let tip = format!("{pct}%{}", if charging { ", charging" } else { "" });
-            out.push(
-                Button::new("dock-battery")
-                    .ghost()
-                    .h(rems(slot))
-                    .px_1()
-                    .tooltip(tip)
-                    .tooltip_placement(Placement::Top)
-                    .child(h_flex().gap_1().items_center().child(Icon::new(glyph).size_4()).child(div().text_xs().child(format!("{pct}%"))))
-                    .on_click(|_, _, _| taskbar::press_win(Some(b'A')))
-                    .into_any_element(),
-            );
+            let glyph = battery_glyph(pct, charging);
+            let button = Button::new("dock-battery")
+                .ghost()
+                .h(rems(slot))
+                .px_1()
+                .tooltip(format!("{pct}%{}", if charging { ", charging" } else { "" }))
+                .tooltip_placement(Placement::Top)
+                .child(h_flex().gap_1().items_center().child(Icon::new(glyph).size_4()).child(div().text_xs().child(format!("{pct}%"))));
+            out.push(self.panel_button(button, Flyout::System, cx).into_any_element());
         }
         out
     }
@@ -1008,8 +1051,34 @@ impl Render for DockView {
         let bar = self.bar.clone();
         self.ease_scales(window);
         let items: Vec<_> = self.items.iter().map(|i| self.item(i, c, cx)).collect();
-        let status = self.status(c, slot);
+        let status = self.status(c, slot, cx);
+        let bell = self.bell(c, slot, cx);
         let preview = self.preview_panel(window, c, cx);
+        let flyout = self.flyout(window, c, cx);
+        // Escape, or a click on the see-through part of the window; a click elsewhere takes the focus, which closes it too
+        let keys = cx.listener(|this, e: &KeyDownEvent, _, cx| {
+            if e.keystroke.key == "escape" && this.panels.open.is_some() {
+                this.dismiss_flyout(cx);
+            }
+        });
+        let outside = cx.listener(|this, e: &MouseDownEvent, _, cx| {
+            if this.panels.open.is_some() && !this.menu_open.get() && !this.panels.rect.get().contains(&e.position) && !this.bar.get().contains(&e.position) {
+                this.dismiss_flyout(cx);
+            }
+        });
+        let system = self.panel_button(status_button("dock-system", Glyph::SlidersHorizontal, "System", slot), Flyout::System, cx);
+        let clock = self.panel_button(
+            Button::new("dock-clock").ghost().h(rems(slot)).px_1().tooltip("Calendar").tooltip_placement(Placement::Top).child(
+                v_flex()
+                    .items_end()
+                    .text_xs()
+                    .line_height(rems(0.9))
+                    .child(div().child(self.clock.0.clone()))
+                    .child(div().text_color(c.muted).child(self.clock.1.clone())),
+            ),
+            Flyout::Calendar,
+            cx,
+        );
         // leaving is the ticker's to notice: the pointer may only have moved up onto a magnified icon
         let hover = cx.listener(|this, hovered: &bool, _, cx| {
             this.hovered |= *hovered;
@@ -1018,7 +1087,8 @@ impl Render for DockView {
         let follow = cx.listener(|this, e: &MouseMoveEvent, _, cx| this.point_at(e.position.x, cx));
         // a hairline is a physical boundary, so it stays one pixel at every zoom
         let separator = || div().w_px().h(rems(slot * 0.6)).bg(c.border);
-        div().size_full().relative().flex().flex_col().justify_end().items_center().pb_1().children(preview).child(
+        let root = div().size_full().relative().flex().flex_col().justify_end().items_center().pb_1();
+        root.track_focus(&self.panels.focus).on_key_down(keys).on_mouse_down(MouseButton::Left, outside).children(preview).children(flyout).child(
             h_flex()
                 .id("dock")
                 .flex_none()
@@ -1047,26 +1117,9 @@ impl Render for DockView {
                 .child(h_flex().h(rems(slot)).items_end().gap_0p5().children(items))
                 .child(separator())
                 .children(status)
-                .child(
-                    status_button("dock-quick-settings", Glyph::SlidersHorizontal, "Quick settings (Win+A)", slot)
-                        .on_click(|_, _, _| taskbar::press_win(Some(b'A'))),
-                )
-                .child(status_button("dock-notifications", Glyph::Bell, "Notifications (Win+N)", slot).on_click(|_, _, _| taskbar::press_win(Some(b'N'))))
-                .child(
-                    Button::new("dock-clock")
-                        .ghost()
-                        .h(rems(slot))
-                        .px_1()
-                        .child(
-                            v_flex()
-                                .items_end()
-                                .text_xs()
-                                .line_height(rems(0.9))
-                                .child(div().child(self.clock.0.clone()))
-                                .child(div().text_color(c.muted).child(self.clock.1.clone())),
-                        )
-                        .on_click(|_, _, _| taskbar::press_win(Some(b'N'))),
-                )
+                .child(system)
+                .child(bell)
+                .child(clock)
                 // the Windows sliver at the far end: a click shows the desktop, another brings the windows back
                 .child(
                     Button::new("dock-show-desktop")
@@ -1086,11 +1139,20 @@ fn handle(h: isize) -> windows::Win32::Foundation::HWND {
     windows::Win32::Foundation::HWND(h as *mut std::ffi::c_void)
 }
 
-/// Cuts the window down to a rectangle of itself. Windows owns the region once it is set.
-fn set_region(h: isize, [left, top, right, bottom]: [i32; 4]) {
-    use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
-    let region = unsafe { CreateRectRgn(left, top, right, bottom) };
-    unsafe { SetWindowRgn(handle(h), Some(region), true) };
+/// Cuts the window down to some rectangles of itself. Windows owns the region once it is set.
+fn set_region(h: isize, rects: &[[i32; 4]]) {
+    use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn};
+    // SAFETY: plain GDI calls. Every region is made here; the parts are deleted here, and `all` is Windows' after the last
+    // call and not touched again.
+    unsafe {
+        let all = CreateRectRgn(0, 0, 0, 0);
+        for [left, top, right, bottom] in rects {
+            let part = CreateRectRgn(*left, *top, *right, *bottom);
+            CombineRgn(Some(all), Some(all), Some(part), RGN_OR);
+            let _ = DeleteObject(part.into());
+        }
+        SetWindowRgn(handle(h), Some(all), true);
+    }
 }
 
 fn set_topmost(h: isize) {

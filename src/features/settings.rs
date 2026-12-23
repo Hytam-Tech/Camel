@@ -35,6 +35,7 @@ pub struct Settings {
     pub dock_media: bool,
     pub dock_weather: bool,
     pub dock_readings: bool,
+    pub dock_tray: bool,
     /// Index of the accent colour in `ACCENTS`.
     pub accent: usize,
     /// Show the temperature and humidity of where you are on the Clock page. It contacts a weather service with your
@@ -89,6 +90,7 @@ impl Default for Settings {
             dock_media: true,
             dock_weather: true,
             dock_readings: false,
+            dock_tray: true,
             accent: 0,
             weather: true,
             agents: true,

@@ -11,6 +11,8 @@ use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 /// Samples kept for the graphs, one per second.
 pub const HISTORY: usize = 60;
 
+const GIB: f32 = 1024.0 * 1024.0 * 1024.0;
+
 #[derive(Default)]
 pub struct Stats {
     pub cpu: f32,
@@ -37,6 +39,11 @@ pub struct Detail {
     pub disk_hist: VecDeque<f32>,
     /// The busiest programs, as (name, share of the whole CPU in percent), busiest first.
     pub top: Vec<(String, f32)>,
+    /// Each drive with its used and total size, in GiB.
+    pub drives: Vec<(String, f32, f32)>,
+    /// The rates are of the last seconds. After a pause the first reading only starts the measurement: its rates are an
+    /// average over the whole pause.
+    pub current: bool,
 }
 
 pub struct Monitor {
@@ -46,7 +53,7 @@ pub struct Monitor {
     pub stats: Stats,
     pub detail: Detail,
     at: Instant,
-    detail_at: Option<Instant>,
+    detail_at: Instant,
     ticks: u32,
 }
 
@@ -78,26 +85,41 @@ impl Monitor {
             stats: Stats::default(),
             detail: Detail::default(),
             at: Instant::now() - Duration::from_secs(10),
-            detail_at: None,
+            detail_at: Instant::now(),
             ticks: 0,
         }
     }
 
-    /// Reads the network, the disks and the busiest programs, at most once a second. Call it while the Stats page is open.
-    pub fn refresh_detail(&mut self) {
-        let dt = self.detail_at.map_or(1.0, |t| t.elapsed().as_secs_f64());
+    /// Reads the network, the disks and the busiest programs, at most once a second. Call it while the Stats page or the
+    /// dock's system panel is open; only the first shows the programs, by far the slowest part.
+    pub fn refresh_detail(&mut self, programs: bool) {
+        let dt = self.detail_at.elapsed().as_secs_f64();
         if dt < 1.0 {
             return;
         }
-        self.detail_at = Some(Instant::now());
+        self.detail_at = Instant::now();
         self.nets.refresh(true);
         self.disks.refresh(true);
         let (down, up) = self.nets.iter().fold((0u64, 0u64), |(d, u), (_, n)| (d + n.received(), u + n.transmitted()));
         let disk = self.disks.iter().map(|d| d.usage()).fold(0u64, |t, u| t + u.read_bytes + u.written_bytes);
         let d = &mut self.detail;
+        d.current = dt < 5.0;
         (d.net_down, d.net_up, d.disk) = (down as f64 / dt, up as f64 / dt, disk as f64 / dt);
         push(&mut d.net_hist, (d.net_down + d.net_up) as f32);
         push(&mut d.disk_hist, d.disk as f32);
+        d.drives = self
+            .disks
+            .iter()
+            .filter(|d| d.total_space() > 0)
+            .map(|d| {
+                let name = d.mount_point().to_string_lossy().trim_end_matches('\\').to_owned();
+                (name, d.total_space().saturating_sub(d.available_space()) as f32 / GIB, d.total_space() as f32 / GIB)
+            })
+            .collect();
+        d.drives.sort_by(|a, b| a.0.cmp(&b.0));
+        if !programs {
+            return;
+        }
 
         self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cpu());
         let cores = self.sys.cpus().len().max(1) as f32;
@@ -128,7 +150,6 @@ impl Monitor {
         let s = &mut self.stats;
         s.cpu = self.sys.global_cpu_usage();
         s.ram = 100.0 * self.sys.used_memory() as f32 / self.sys.total_memory().max(1) as f32;
-        const GIB: f32 = 1024.0 * 1024.0 * 1024.0;
         s.ram_gb = (self.sys.used_memory() as f32 / GIB, self.sys.total_memory() as f32 / GIB);
         push(&mut s.cpu_hist, s.cpu);
         push(&mut s.ram_hist, s.ram);
@@ -184,7 +205,8 @@ pub fn clipboard_seq() -> u32 {
 
 pub enum Clip {
     Text(String),
-    /// The source app asked clipboard managers to ignore it (password managers do). Not read, not stored.
+    /// The source app asked clipboard managers to ignore it or to keep it out of the history (password managers do).
+    /// Not read, not stored.
     Hidden,
     /// A picture, as RGBA pixels.
     Image {
@@ -196,10 +218,40 @@ pub enum Clip {
     Other,
 }
 
+/// Whether the source app set `CanIncludeInClipboardHistory` to 0. When the value is there but cannot be read, the
+/// answer is yes: better to miss an item than to keep one that was not meant to be kept.
+fn kept_out_of_history() -> bool {
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    // SAFETY: the clipboard is open while its memory is read, the size is checked first, and both are released again.
+    unsafe {
+        let format = RegisterClipboardFormatW(windows::core::w!("CanIncludeInClipboardHistory"));
+        if format == 0 || IsClipboardFormatAvailable(format).is_err() {
+            return false;
+        }
+        if OpenClipboard(None).is_err() {
+            return true;
+        }
+        let allowed = GetClipboardData(format).is_ok_and(|h| {
+            let mem = HGLOBAL(h.0);
+            let value = GlobalLock(mem).cast::<u32>();
+            let yes = !value.is_null() && GlobalSize(mem) >= size_of::<u32>() && value.read_unaligned() != 0;
+            let _ = GlobalUnlock(mem);
+            yes
+        });
+        let _ = CloseClipboard();
+        !allowed
+    }
+}
+
 pub fn read_clipboard() -> Clip {
     use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
     let format = unsafe { RegisterClipboardFormatW(windows::core::w!("ExcludeClipboardContentFromMonitorProcessing")) };
     if format != 0 && unsafe { IsClipboardFormatAvailable(format) }.is_ok() {
+        return Clip::Hidden;
+    }
+    if kept_out_of_history() {
         return Clip::Hidden;
     }
     let Ok(mut cb) = arboard::Clipboard::new() else { return Clip::Other };

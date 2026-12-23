@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::Shell::{ABE_BOTTOM, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE, APPBARDATA, SHAppBarMessage};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, IsWindowVisible, SW_HIDE, SW_SHOWNA, ShowWindow, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, IsWindowVisible, SW_HIDE, SW_SHOWNA, ShowWindow, WM_APP};
 use windows::core::w;
 
 const ABS_AUTOHIDE: u32 = 0x1;
@@ -38,8 +38,30 @@ fn bar_data(hwnd: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: hwnd, ..Default::default() }
 }
 
+/// Explorer's own taskbar window. Camel (`tray::Host`) and other shells put windows of the same class in front of it, so
+/// it is told apart by its process: the one that owns the desktop. None while Explorer is not running.
+pub fn explorer_tray() -> Option<HWND> {
+    use windows::Win32::UI::WindowsAndMessaging::GetShellWindow;
+    // SAFETY: no arguments.
+    let shell = pid_of(unsafe { GetShellWindow() });
+    if shell == 0 {
+        return None;
+    }
+    let mut after = None;
+    // a window that closes meanwhile ends the walk early, and a list that keeps changing does not hold it here
+    for _ in 0..32 {
+        // SAFETY: a static class name, and a window handle Windows gave.
+        let h = unsafe { FindWindowExW(None, after, w!("Shell_TrayWnd"), None) }.ok().filter(|h| !h.is_invalid())?;
+        if pid_of(h) == shell {
+            return Some(h);
+        }
+        after = Some(h);
+    }
+    None
+}
+
 fn primary_tray() -> HWND {
-    unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.unwrap_or_default()
+    explorer_tray().unwrap_or_default()
 }
 
 /// The taskbar of the main screen and the ones of the other screens.
@@ -57,7 +79,7 @@ fn trays() -> Vec<HWND> {
     out
 }
 
-fn state() -> u32 {
+pub(crate) fn state() -> u32 {
     let mut d = bar_data(HWND::default());
     unsafe { SHAppBarMessage(ABM_GETSTATE, &mut d) as u32 }
 }
@@ -215,6 +237,11 @@ fn pid_of(hwnd: HWND) -> u32 {
     pid
 }
 
+/// The program's name without its folder and ".exe", empty when it cannot be read.
+pub fn program_name(pid: u32) -> String {
+    PathBuf::from(process_info(pid).0).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 /// The program file of a process, and the packaged app it runs as (empty for an ordinary program).
 fn process_info(pid: u32) -> (String, String) {
     use windows::Win32::Foundation::CloseHandle;
@@ -313,6 +340,23 @@ pub fn focus(h: isize) {
             let _ = ShowWindowAsync(hwnd(h), SW_RESTORE);
         }
         let _ = SetForegroundWindow(hwnd(h));
+    }
+}
+
+/// The window in front, Camel's own included; 0 for the moment there is none.
+pub fn front() -> isize {
+    // SAFETY: no arguments.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize
+}
+
+/// Gives a window the keyboard, unless it is minimized or gone. Like `focus`, it only works in answer to the user's input.
+pub fn bring_front(h: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow};
+    // SAFETY: Windows checks the handle; a stale one makes both calls fail.
+    unsafe {
+        if !IsIconic(hwnd(h)).as_bool() {
+            let _ = SetForegroundWindow(hwnd(h));
+        }
     }
 }
 
@@ -424,7 +468,7 @@ pub fn end_task(windows: &[isize]) {
     }
 }
 
-/// Presses the Windows key, alone (Start) or with a letter (`A` quick settings, `N` notifications).
+/// Presses the Windows key, alone (Start) or with a letter (`D` shows the desktop).
 pub fn press_win(with: Option<u8>) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LWIN,

@@ -12,6 +12,7 @@ pub(crate) mod ics;
 pub(crate) mod notes;
 pub(crate) mod qr;
 pub(crate) mod reminders;
+pub(crate) mod secrets;
 pub(crate) mod settings;
 pub(crate) mod shell_icon;
 pub(crate) mod spotlight;

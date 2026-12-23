@@ -11,9 +11,12 @@ mod services;
 
 // The modules live in folders; these names keep `crate::media`, `crate::ui` and so on short for every file.
 use app::{icons as ui, layout, prelude, widgets};
-use features::{actions, apps, channels, clipboard, color, currency, dock, focus, ics, notes, qr, reminders, settings, shell_icon, spotlight, worldtime};
+use features::{
+    actions, apps, channels, clipboard, color, currency, dock, focus, ics, notes, qr, reminders, secrets, settings, shell_icon, spotlight, worldtime,
+};
 use services::{
-    agents, downloads, loopback, lyrics, media, mixer, monitor, ocr, platform, plugins, radios, rates, router, system, taskbar, tokens, update, weather,
+    agents, downloads, loopback, lyrics, media, mixer, monitor, ocr, paste, platform, plugins, radios, rates, router, system, taskbar, tokens, tray, update,
+    weather, wifi,
 };
 
 use app::Notch;
