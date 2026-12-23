@@ -1,24 +1,21 @@
-//! Reminders and to-dos typed into Spotlight ("remind 15m stretch", "remind every 45m drink water", "todo send invoice").
-//! They are saved to `%APPDATA%\Camel\reminders.json`, so they survive a restart, and the parsing is pure and tested.
+//! Reminders and to-dos, saved to `%APPDATA%\Camel\reminders.json`.
 
 use chrono::{DateTime, Duration as Span, Local, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// A reminder that repeats cannot be shorter than this.
 const MIN_EVERY: u64 = 60;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reminder {
     pub id: u64,
     pub text: String,
-    /// Unix seconds; a to-do without a time has none.
+    /// Unix seconds; None for a to-do without a time.
     pub due: Option<i64>,
     /// Seconds between repeats.
     pub every: Option<u64>,
 }
 
-/// What was typed, before it gets an id.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spec {
     pub text: String,
@@ -26,7 +23,7 @@ pub struct Spec {
     pub every: Option<u64>,
 }
 
-/// "15m", "1h30m", "90s" or "25" (minutes), as the focus timer reads them.
+/// "15m", "1h30m", "90s" or "25" (minutes).
 fn duration(word: &str) -> Option<u64> {
     crate::focus::parse_spoken(word).map(|d| d.as_secs())
 }
@@ -53,13 +50,13 @@ fn clock(word: &str) -> Option<NaiveTime> {
     NaiveTime::from_hms_opt(h, m, 0)
 }
 
-/// The next moment the clock shows `t`: today if it is still ahead, otherwise tomorrow.
+/// Today if it is still ahead, otherwise tomorrow.
 fn next_at(now: DateTime<Local>, t: NaiveTime) -> Option<DateTime<Local>> {
     let today = Local.from_local_datetime(&now.date_naive().and_time(t)).single()?;
     if today > now { Some(today) } else { Local.from_local_datetime(&(now.date_naive() + Span::days(1)).and_time(t)).single() }
 }
 
-/// Reads "15m stretch", "17:30 call mom", "every 45m drink water" or just "buy milk".
+/// "15m stretch", "17:30 call mom", "every 45m drink water" or just "buy milk".
 pub fn parse(input: &str, now: DateTime<Local>) -> Option<Spec> {
     let input = input.trim();
     let first = input.split_whitespace().next()?;
@@ -80,7 +77,7 @@ pub fn parse(input: &str, now: DateTime<Local>) -> Option<Spec> {
     (!text.is_empty()).then_some(Spec { text, due, every }).map(|s| Spec { text: s.text.chars().take(120).collect(), ..s })
 }
 
-/// "in 15 min", "at 17:30", "every 45 min" or "to-do", for the row in Spotlight.
+/// "in 15 min", "at 17:30", "every 45 min" or "to-do".
 pub fn describe(spec_due: Option<i64>, every: Option<u64>, now: DateTime<Local>) -> String {
     if let Some(secs) = every {
         return format!("every {}", crate::actions::format_duration(std::time::Duration::from_secs(secs)));
@@ -92,7 +89,7 @@ pub fn describe(spec_due: Option<i64>, every: Option<u64>, now: DateTime<Local>)
     }
 }
 
-/// The reminders in memory. Only a store made by `load` writes to disk; tests use `Default`, which does not.
+/// Only a store made by `load` writes to disk; the tests' `Default` does not.
 #[derive(Default)]
 pub struct Reminders {
     items: Vec<Reminder>,
@@ -140,7 +137,7 @@ impl Reminders {
         self.save();
     }
 
-    /// The reminders that are due at `now`. A repeating one is moved to its next time, the others are removed.
+    /// A repeating one is moved to its next time, the others are removed.
     pub fn take_due(&mut self, now: i64) -> Vec<Reminder> {
         let due: Vec<Reminder> = self.items.iter().filter(|r| r.due.is_some_and(|d| d <= now)).cloned().collect();
         if due.is_empty() {

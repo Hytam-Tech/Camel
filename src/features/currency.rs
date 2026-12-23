@@ -1,9 +1,8 @@
-//! Money questions in Spotlight: "100 usd to idr", "$50 in rupiah", "rp 1.500.000 to usd", "2jt idr usd".
-//! Parsing and formatting are pure and tested; the rates come from `services::rates`.
+//! Money questions in Spotlight, such as "100 usd to idr" or "2jt idr usd".
 
 use crate::services::rates::{self, State, Table};
 
-/// The currencies the rates cover, and the words people use for them. Anything else is not money, so no request is made.
+/// Currency codes and the words people use. Anything else is not money, so no request is made.
 const ALIASES: &[(&str, &str)] = &[
     ("rupiah", "IDR"),
     ("rp", "IDR"),
@@ -31,7 +30,7 @@ const CODES: &[&str] = &[
     "PLN", "RON", "SEK", "SGD", "THB", "TRY", "USD", "ZAR",
 ];
 
-/// Amounts written with a word after them: "2jt" is two million, "50k" fifty thousand, "500rb" five hundred thousand.
+/// "2jt" is two million, "50k" fifty thousand, "500rb" five hundred thousand.
 const MULTIPLIERS: &[(&str, f64)] = &[("k", 1e3), ("rb", 1e3), ("ribu", 1e3), ("jt", 1e6), ("juta", 1e6)];
 
 fn currency(word: &str) -> Option<&'static str> {
@@ -39,8 +38,7 @@ fn currency(word: &str) -> Option<&'static str> {
     ALIASES.iter().find(|(a, _)| *a == w).map(|(_, c)| *c).or_else(|| CODES.iter().find(|c| c.eq_ignore_ascii_case(&w)).copied())
 }
 
-/// "15.000", "1.5", "1,5", "1.234,56", "1,234.56", "1,500": a lone separator followed by exactly three digits is a
-/// thousands separator, any other lone one is the decimal point, and when both appear the last one is the decimal point.
+/// A lone separator before exactly three digits is a thousands separator ("15.000"); of two kinds the last is the decimal point.
 pub fn parse_amount(s: &str) -> Option<f64> {
     if s.is_empty() || !s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',') || !s.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
@@ -71,7 +69,7 @@ pub struct Query {
     pub to: Option<&'static str>,
 }
 
-/// Splits into numbers (with their separators) and words; symbols become the words they stand for.
+/// Numbers keep their separators; symbols become the words they stand for.
 fn tokens(q: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -107,7 +105,7 @@ fn tokens(q: &str) -> Vec<String> {
     out
 }
 
-/// "100 usd to idr", "$100 in idr", "usd 100 idr", "2 jt rupiah usd", "100 usd" (to your own currency).
+/// "100 usd to idr", "$100 in idr", or "100 usd" (to your own currency).
 pub fn parse(query: &str) -> Option<Query> {
     let toks = tokens(query);
     let mut iter = toks.iter().map(String::as_str).peekable();
@@ -135,7 +133,7 @@ pub fn parse(query: &str) -> Option<Query> {
             }
         }
     }
-    // "usd idr 100" and "100 usd idr" both mean from the first currency to the second
+    // both "usd idr 100" and "100 usd idr" go from the first currency to the second
     let (amount, from) = (amount?, from?);
     (to != Some(from)).then_some(Query { amount, from, to })
 }
@@ -144,7 +142,6 @@ pub fn convert(amount: f64, from: &str, to: &str, t: &Table) -> Option<f64> {
     Some(amount / t.per_eur.get(from)? * t.per_eur.get(to)?)
 }
 
-/// Groups digits with `thousands` and puts `decimal` before the fraction.
 pub fn format_number(v: f64, decimals: usize, (decimal, thousands): (char, char)) -> String {
     let fixed = format!("{v:.decimals$}");
     let (int, frac) = fixed.split_once('.').unwrap_or((&fixed, ""));
@@ -268,8 +265,7 @@ mod tests {
         assert_eq!(money(125.0, "USD", us), "125.00 USD");
     }
 
-    /// Asks the real service through the whole path. Run it by hand:
-    /// `cargo test --bin camel answers_with_real_rates -- --ignored --nocapture`
+    /// Online: `cargo test --bin camel answers_with_real_rates -- --ignored --nocapture`
     #[test]
     #[ignore = "needs the network"]
     fn answers_with_real_rates() {

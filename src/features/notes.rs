@@ -1,4 +1,4 @@
-//! Quick notes typed into Spotlight ("note buy milk"): one dated line each, appended to a plain text file.
+//! Quick notes from Spotlight, one dated line each in a plain text file.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -19,7 +19,7 @@ fn append_to(file: &std::path::Path, line: &str) -> std::io::Result<()> {
     writeln!(std::fs::OpenOptions::new().create(true).append(true).open(file)?, "{line}")
 }
 
-/// Appends a note to the notes file. False when it could not be written.
+/// False when it could not be written.
 pub fn add(text: &str) -> bool {
     let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
     append_to(&path(), &line(&stamp, text)).is_ok()

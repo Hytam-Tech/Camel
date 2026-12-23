@@ -1,14 +1,8 @@
-//! Self-update from GitHub releases. The only requests are to api.github.com and github.com, and nothing is installed
-//! until the user asks for it.
-//!
-//! Two independent checks guard the download, because Camel runs as administrator and installs what it downloads:
-//! - SHA-256 from the release: catches a broken or truncated download.
-//! - Ed25519 signature (`camel.exe.sig`) against `SIGNING_KEY`, compiled in: proves the exe was built by the release
-//!   workflow, which alone holds the private key (GitHub secret `UPDATE_SIGNING_KEY`). Someone who can upload release
-//!   assets, but has not got the key, cannot ship an update. A release without a valid signature is never installed.
+//! Self-update from GitHub releases, installed only when asked and only with a valid SHA-256 and Ed25519 signature.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,8 +13,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "Hytam-Tech/Camel";
 const ASSET: &str = "camel.exe";
 const MAX_DOWNLOAD: u64 = 64 * 1024 * 1024;
-/// Public half of the release signing key (raw 32-byte Ed25519). Rotating the key: put the new public key here, ship
-/// that build signed with the OLD key, and only then switch the workflow secret to the new private key.
+/// To rotate: ship a build with the new key signed with the OLD one, then switch the workflow secret.
 const SIGNING_KEY: [u8; 32] = [
     0xf6, 0x74, 0x07, 0x6f, 0x17, 0xbe, 0xcd, 0x91, 0xc9, 0xf7, 0x78, 0xd5, 0x35, 0x9f, 0x2e, 0xd4, 0xd1, 0x94, 0x8c, 0x5a, 0xa3, 0x97, 0x75, 0x06, 0x14, 0x72,
     0x5f, 0x1b, 0xd4, 0x90, 0xba, 0x35,
@@ -59,7 +52,7 @@ struct ApiAsset {
     digest: Option<String>,
 }
 
-/// "v1.2.3" or "1.2.3" as numbers. Pre-release suffixes ("1.2.3-beta") are not versions we ship.
+/// "v1.2.3" or "1.2.3"; pre-releases are not versions we ship.
 pub fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
     let mut parts = s.trim().trim_start_matches('v').split('.');
     let v = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
@@ -79,9 +72,7 @@ fn valid_sha256(s: &str) -> Option<String> {
     (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hex)
 }
 
-/// The newer release in an API answer. The asset must live under this repository's release downloads, have a
-/// `camel.exe.sig` beside it, and carry a SHA-256, either in the API's `digest` field or in a `camel.exe.sha256` asset
-/// the caller fetches (`checksum_url`).
+/// Only assets under this repository's release downloads count. Also the checksum asset's URL, for a release without a `digest`.
 fn pick(json: &str, current: &str) -> Result<Option<(Release, Option<String>)>, String> {
     let api: Api = serde_json::from_str(json).map_err(|e| format!("unreadable answer: {e}"))?;
     if !is_newer(current, &api.tag_name) {
@@ -142,7 +133,7 @@ fn sha256_hex(mut r: impl Read) -> std::io::Result<String> {
     Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// True when `file` is a Windows executable whose SHA-256 is `expected`.
+/// True for a Windows executable whose SHA-256 is `expected`.
 fn verify(file: &Path, expected: &str) -> bool {
     let mut magic = [0u8; 2];
     let Ok(mut f) = std::fs::File::open(file) else { return false };
@@ -152,7 +143,6 @@ fn verify(file: &Path, expected: &str) -> bool {
     std::fs::File::open(file).and_then(sha256_hex).is_ok_and(|h| h == expected)
 }
 
-/// True when `sig` is a valid Ed25519 signature by `key` over the whole of `file`.
 fn verify_signature(key: &[u8; 32], file: &Path, sig: &[u8]) -> bool {
     use ring::signature::{ED25519, UnparsedPublicKey};
     std::fs::read(file).is_ok_and(|bytes| UnparsedPublicKey::new(&ED25519, key).verify(&bytes, sig).is_ok())
@@ -170,7 +160,7 @@ fn download(release: &Release, to: &Path) -> Result<(), String> {
     }
     let mut resp = agent().get(&release.url).header("User-Agent", "camel-updater").call().map_err(|e| format!("download failed: {e}"))?;
     let mut reader = resp.body_mut().with_config().limit(MAX_DOWNLOAD).reader();
-    // remove, then create_new: never write through a file or link someone else left at this path
+    // never write through a file or link someone else left at this path
     let _ = std::fs::remove_file(to);
     let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(to).map_err(|e| format!("cannot write next to the program: {e}"))?;
     std::io::copy(&mut reader, &mut out).map_err(|e| format!("download failed: {e}"))?;
@@ -188,7 +178,7 @@ fn download(release: &Release, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The 64-byte signature asset; anything larger is refused unread.
+/// 64 bytes; anything larger is refused unread.
 fn fetch_signature(url: &str) -> Result<Vec<u8>, String> {
     if !url.starts_with(&download_prefix()) {
         return Err("signature is not hosted by the repository".into());
@@ -202,8 +192,7 @@ fn fetch_signature(url: &str) -> Result<Vec<u8>, String> {
     Ok(sig)
 }
 
-/// Puts `staged` in place of `exe`. A running exe can be renamed but not overwritten, so the old one is moved aside
-/// first and put back if the new one cannot take its place.
+/// A running exe can be renamed but not overwritten, so the old one is moved aside first.
 fn swap(exe: &Path, staged: &Path) -> std::io::Result<()> {
     let old = sibling(exe, ".old");
     let _ = std::fs::remove_file(&old);
@@ -215,7 +204,40 @@ fn swap(exe: &Path, staged: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Removes what a finished update left behind. Called once at startup.
+/// Kept open so nobody can rename, replace or delete the running exe, which `spawn_watchdog` starts again by its path.
+static PIN: Mutex<Option<File>> = Mutex::new(None);
+
+fn hold(exe: &Path) -> Option<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let share_read = windows::Win32::Storage::FileSystem::FILE_SHARE_READ.0;
+    std::fs::OpenOptions::new().read(true).share_mode(share_read).open(exe).ok()
+}
+
+/// Not for the watchdog process: its handle would keep an update from replacing the exe.
+pub fn pin_exe() {
+    *PIN.lock().unwrap_or_else(PoisonError::into_inner) = std::env::current_exe().ok().and_then(|exe| hold(&exe));
+}
+
+/// Lets go of the pin for the renames only, and keeps the old exe when anything fails.
+fn put_in_place(pin: &mut Option<File>, exe: &Path, staged: &Path, sha256: &str) -> Result<(), String> {
+    *pin = None;
+    let result = swap(exe, staged).map_err(|e| format!("cannot replace the program: {e}")).and_then(|()| {
+        // held before it is checked: what is checked is what starts
+        *pin = hold(exe);
+        if verify(exe, sha256) {
+            return Ok(());
+        }
+        *pin = None;
+        let _ = std::fs::rename(sibling(exe, ".old"), exe);
+        Err("the installed file does not match its checksum, kept the old version".to_owned())
+    });
+    if pin.is_none() {
+        *pin = hold(exe);
+    }
+    result
+}
+
+/// Removes what a finished update left behind.
 pub fn cleanup() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(sibling(&exe, ".old"));
@@ -223,7 +245,7 @@ pub fn cleanup() {
     }
 }
 
-/// Restarts into the installed copy. It keeps the administrator rights this one has, so no second prompt appears.
+/// Keeps the administrator rights, so no second prompt appears.
 fn relaunch(exe: &Path) -> bool {
     use windows::Win32::UI::Shell::IsUserAnAdmin;
     let arg = if unsafe { IsUserAnAdmin() }.as_bool() { "--elevated" } else { "--no-elevate" };
@@ -249,12 +271,12 @@ impl Updater {
         *self.status.lock().unwrap_or_else(PoisonError::into_inner) = s;
     }
 
-    /// True once the new copy runs and this one should close.
+    /// The new copy runs and this one should close.
     pub fn restart_due(&self) -> bool {
         self.restart.load(Ordering::Relaxed)
     }
 
-    /// Looks for a newer release in the background. Does nothing while a check or an install is running.
+    /// Does nothing while a check or an install is running.
     pub fn check(&self) {
         if matches!(self.status(), Status::Checking | Status::Installing) {
             return;
@@ -270,7 +292,6 @@ impl Updater {
         });
     }
 
-    /// Downloads, verifies and swaps in the available release, then starts it.
     pub fn install(&self) {
         let Status::Available(release) = self.status() else { return };
         self.set(Status::Installing);
@@ -280,12 +301,7 @@ impl Updater {
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
                 let staged = sibling(&exe, ".new");
                 download(&release, &staged)?;
-                swap(&exe, &staged).map_err(|e| format!("cannot replace the program: {e}"))?;
-                // someone with write access to the folder could have replaced the file between the check and the swap
-                if !verify(&exe, &release.sha256) {
-                    let _ = std::fs::rename(sibling(&exe, ".old"), &exe);
-                    return Err("the installed file does not match its checksum, kept the old version".to_owned());
-                }
+                put_in_place(&mut PIN.lock().unwrap_or_else(PoisonError::into_inner), &exe, &staged, &release.sha256)?;
                 if relaunch(&exe) { Ok(()) } else { Err("updated, restart Camel to use it".to_owned()) }
             })();
             match result {
@@ -415,6 +431,32 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_exe_cannot_be_swapped_except_by_the_updater() {
+        assert!(hold(&std::env::current_exe().unwrap()).is_some(), "a running exe can be pinned");
+        let dir = scratch("pin");
+        let (exe, staged) = (dir.join("camel.exe"), dir.join("camel.exe.new"));
+        std::fs::write(&exe, b"MZ old").unwrap();
+        let mut pin = hold(&exe);
+        assert!(pin.is_some());
+        let locked =
+            || std::fs::rename(&exe, dir.join("aside.exe")).is_err() && std::fs::remove_file(&exe).is_err() && std::fs::write(&exe, b"MZ evil").is_err();
+        assert!(locked() && std::fs::read(&exe).unwrap() == b"MZ old", "still readable, so it can be started");
+        assert!(std::fs::rename(&dir, dir.with_extension("moved")).is_err(), "nor can its folder be moved away");
+
+        std::fs::write(&staged, b"MZ tampered").unwrap();
+        let sha = sha256_hex(&b"MZ new"[..]).unwrap();
+        assert!(put_in_place(&mut pin, &exe, &staged, &sha).is_err());
+        assert!(pin.is_some() && locked() && std::fs::read(&exe).unwrap() == b"MZ old", "back to the old one, and pinned again");
+
+        std::fs::write(&staged, b"MZ new").unwrap();
+        put_in_place(&mut pin, &exe, &staged, &sha).unwrap();
+        assert!(pin.is_some() && locked() && std::fs::read(&exe).unwrap() == b"MZ new");
+        assert!(put_in_place(&mut pin, &exe, &staged, &sha).is_err() && pin.is_some(), "nothing staged");
+        drop(pin);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn swapping_keeps_the_old_copy_aside_and_rolls_back() {
         let dir = scratch("swap");
         let (exe, staged) = (dir.join("camel.exe"), dir.join("camel.exe.new"));
@@ -424,7 +466,7 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         assert_eq!(std::fs::read(sibling(&exe, ".old")).unwrap(), b"old");
         assert!(!staged.exists());
-        // the staged file is gone, so a second swap must fail and leave the installed copy untouched
+        // nothing staged any more
         assert!(swap(&exe, &staged).is_err());
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         let _ = std::fs::remove_dir_all(dir);

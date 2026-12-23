@@ -1,5 +1,4 @@
-//! Exchange rates from the European Central Bank through Frankfurter, which needs no account. They are fetched the first
-//! time a money question is typed in Spotlight and kept for six hours. Nothing about you is sent, only the request.
+//! European Central Bank rates through Frankfurter, fetched on the first money question and kept for six hours.
 
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -8,10 +7,10 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const FRESH: Duration = Duration::from_secs(6 * 3600);
-/// After a failed request, wait this long before asking again, so typing does not hammer a dead connection.
+/// Wait after a failed request, so typing does not hammer a dead connection.
 const RETRY: Duration = Duration::from_secs(30);
 
-/// Rates per one euro, and the day the bank published them.
+/// Per one euro, and the day the bank published them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Table {
     pub per_eur: HashMap<String, f64>,
@@ -21,7 +20,6 @@ pub struct Table {
 #[derive(Clone)]
 pub enum State {
     Ready(Table),
-    /// The first request is still running.
     Loading,
     Failed,
 }
@@ -33,14 +31,14 @@ struct Cache {
 
 static CACHE: Mutex<Cache> = Mutex::new(Cache { table: None, failed_at: None });
 static FETCHING: AtomicBool = AtomicBool::new(false);
-/// Goes up whenever the answer to `state` may have changed, so Spotlight knows to look again.
+/// Goes up whenever `state` may have changed, so Spotlight looks again.
 static VERSION: AtomicU32 = AtomicU32::new(0);
 
 pub fn version() -> u32 {
     VERSION.load(Ordering::Relaxed)
 }
 
-/// The rates if they are known, starting a fetch in the background when they are missing or old.
+/// Starts a fetch in the background when they are missing or old.
 pub fn state() -> State {
     let (table, stale, failed_recently) = {
         let c = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -82,7 +80,7 @@ pub fn parse(json: &str) -> Option<Table> {
     (per_eur.len() > 5).then_some(Table { per_eur, date: a.date })
 }
 
-/// Asked in order. The second answers in Frankfurter's shape from the same bank's table, and is only asked when the first fails.
+/// Asked in order; the second serves the same table and is only asked when the first fails.
 const SOURCES: [&str; 2] = ["https://api.frankfurter.dev/v1/latest", "https://allratestoday.com/api/compat/frankfurter/latest"];
 
 fn fetch() -> Result<Table, String> {
@@ -122,7 +120,7 @@ mod tests {
         assert!(parse(bad).is_some_and(|t| !t.per_eur.contains_key("USD") && !t.per_eur.contains_key("IDR")), "zero and negative rates are dropped");
     }
 
-    /// Asks the real service. Run it by hand: `cargo test --bin camel gets_real_rates -- --ignored --nocapture`
+    /// Online: `cargo test --bin camel gets_real_rates -- --ignored --nocapture`
     #[test]
     #[ignore = "needs the network"]
     fn gets_real_rates() {

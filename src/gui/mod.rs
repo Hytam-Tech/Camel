@@ -1,9 +1,4 @@
-//! Camel's UI toolkit: immediate-mode drawing and input on top of GPUI.
-//!
-//! The pages were written against egui and they still are: they take a `Painter`, do their own `Rect` maths from
-//! `layout.rs` and hit-test with `ui.interact`. This module keeps that shape and hands the result to GPUI, which owns
-//! the window, the renderer, text shaping and the event loop. `render` turns the recorded display list into GPUI
-//! primitives; `window` runs the frame.
+//! Camel's immediate-mode UI toolkit: egui's shape, which the pages were written against, on top of GPUI.
 
 pub(crate) mod paint;
 pub(crate) mod render;
@@ -18,8 +13,6 @@ pub(crate) use paint::{Mesh, Painter, Radius, Shape, Stroke, StrokeKind};
 pub(crate) use text::{FontFamily, FontId, Galley, RichText};
 pub(crate) use textedit::TextEdit;
 
-/// egui's `epaint` module held `Mesh` and its `text` module held `LayoutJob`; two pages still reach for them by
-/// those paths.
 pub(crate) mod epaint {
     pub(crate) use super::paint::Mesh;
 }
@@ -33,7 +26,7 @@ use std::time::{Duration, Instant};
 
 // ---- identity
 
-/// A widget's identity across frames, so hover and focus survive a repaint. Hashed, like egui's.
+/// Survives a repaint, so hover and focus do too.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Id(u64);
 
@@ -84,7 +77,7 @@ pub enum CursorIcon {
     None,
 }
 
-/// Primary and Secondary are never asked for by name, but `button_clicked` answers for all three.
+/// `button_clicked` answers for all three.
 #[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PointerButton {
@@ -93,7 +86,6 @@ pub enum PointerButton {
     Middle,
 }
 
-/// What happened to one widget this frame.
 pub struct Response {
     pub id: Id,
     ctx: Context,
@@ -131,7 +123,6 @@ impl Response {
         self.drag_stopped
     }
 
-    /// Where the pointer is while it interacts with this widget.
     pub fn interact_pointer_pos(&self) -> Option<Pos2> {
         self.pointer
     }
@@ -144,7 +135,7 @@ impl Response {
         self.ctx.0.focus.set(Some(self.id));
     }
 
-    /// Focus moved away since the last frame. The text fields commit on it.
+    /// The text fields commit on it.
     pub fn lost_focus(&self) -> bool {
         self.ctx.0.prev_focus.get() == Some(self.id) && self.ctx.0.focus.get() != Some(self.id)
     }
@@ -189,7 +180,6 @@ pub enum Key {
 }
 
 impl Key {
-    /// GPUI names keys as lowercase strings.
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "up" => Self::ArrowUp,
@@ -226,7 +216,6 @@ impl Modifiers {
     pub const CTRL: Self = Self { shift: false, ctrl: true, alt: false };
 }
 
-/// One key press this frame: the key, its modifiers and the character it would type.
 #[derive(Clone)]
 pub struct Press {
     pub key: Option<Key>,
@@ -237,7 +226,7 @@ pub struct Press {
 #[derive(Clone, Copy, Default)]
 pub struct PointerState {
     pub(crate) pos: Option<Pos2>,
-    /// Kept after the pointer leaves, for widgets that ask where it last was.
+    /// Kept after the pointer leaves.
     pub(crate) latest: Option<Pos2>,
     pub(crate) down: bool,
     pub(crate) primary_clicked: bool,
@@ -273,7 +262,6 @@ impl PointerState {
     }
 }
 
-/// Files being dragged over the window, and the ones just dropped on it.
 #[derive(Default, Clone)]
 pub struct RawInput {
     pub hovered_files: Vec<PathBuf>,
@@ -300,7 +288,7 @@ pub struct InputState {
     pub raw: RawInput,
     pub modifiers: Modifiers,
     pub smooth_scroll_delta: Vec2,
-    /// Seconds since the app started, for the animations that are driven by the clock.
+    /// Seconds since the app started.
     pub time: f64,
     pub stable_dt: f32,
     pub(crate) presses: Vec<Press>,
@@ -335,7 +323,7 @@ impl InputState {
         self.presses.iter().enumerate().any(|(i, p)| p.key == Some(key) && !self.consumed.contains(&i))
     }
 
-    /// True once for a press of `key` with exactly `modifiers`, and hides it from everything after.
+    /// Hides the press from everything after.
     pub fn consume_key(&mut self, modifiers: Modifiers, key: Key) -> bool {
         let found = self.presses.iter().enumerate().find(|(i, p)| p.key == Some(key) && p.modifiers == modifiers && !self.consumed.contains(i)).map(|(i, _)| i);
         if let Some(i) = found {
@@ -389,14 +377,13 @@ struct CtxInner {
     tooltip: RefCell<Option<(Pos2, String)>>,
     cmds: RefCell<Vec<ViewportCommand>>,
     textures: RefCell<Vec<TextureHandle>>,
-    /// The widget the pointer was over at the end of the last frame, topmost first. Resolving a click against the
-    /// previous frame is how egui let a small button inside a big row win: the inner one registers last.
+    /// The topmost widget under the pointer last frame, so a small button in a big row wins the click.
     hot: Cell<Option<Id>>,
     edits: RefCell<HashMap<Id, textedit::State>>,
     started: Instant,
 }
 
-/// Shared, cheap to clone, and the handle through which the pages reach fonts, input and the window.
+/// Shared and cheap to clone.
 #[derive(Clone)]
 pub struct Context(Rc<CtxInner>);
 
@@ -418,7 +405,6 @@ impl Context {
         }))
     }
 
-    /// A context with no window behind it, for the tests that only exercise geometry.
     #[cfg(test)]
     pub(crate) fn detached() -> Self {
         Self::new()
@@ -440,8 +426,7 @@ impl Context {
         f(&mut self.0.input.borrow_mut())
     }
 
-    // The window redraws continuously (see `window::frame`), so the pages' pacing requests need nothing done with
-    // them. They are kept because the pages ask for them, and they are where an adaptive driver would hook in.
+    // no-ops: the window redraws continuously (see `window::frame`)
     pub fn request_repaint(&self) {}
 
     pub fn request_repaint_after(&self, _after: Duration) {}
@@ -458,11 +443,21 @@ impl Context {
         window::scale_factor()
     }
 
-    /// An image the renderer can draw. GPUI keeps the pixels; the handle is a cheap clone.
     pub fn load_texture(&self, _name: impl Into<String>, image: ColorImage, _options: TextureOptions) -> TextureHandle {
         let tex = TextureHandle::new(image);
         self.0.textures.borrow_mut().push(tex.clone());
         tex
+    }
+
+    /// Frees the renderer's copy of images no page holds any more.
+    pub(crate) fn drop_unused_textures(&self, window: &mut gpui_kit::Window) {
+        self.0.textures.borrow_mut().retain(|t| {
+            let used = Arc::strong_count(&t.0) > 1;
+            if !used {
+                let _ = window.drop_image(t.0.clone());
+            }
+            used
+        });
     }
 
     fn animate(&self, id: Id, to: f32, secs: f32, easing: fn(f32) -> f32) -> f32 {
@@ -470,7 +465,7 @@ impl Context {
         let now = Instant::now();
         let a = anim.entry(id).or_insert(Anim { from: to, to, started: now, secs, easing });
         if a.to != to {
-            // retarget from wherever the animation is now, so a flip mid-flight does not jump
+            // retarget from where the animation is now, so a flip mid-flight does not jump
             let t = (now.duration_since(a.started).as_secs_f32() / a.secs.max(1e-4)).clamp(0.0, 1.0);
             a.from = a.from + (a.to - a.from) * (a.easing)(t);
             a.to = to;
@@ -497,7 +492,7 @@ impl Context {
         self.animate(id, if value { 1.0 } else { 0.0 }, secs, easing)
     }
 
-    /// Seconds since launch. Matches what egui put in `input().time`.
+    /// Seconds since launch.
     pub(crate) fn time(&self) -> f64 {
         self.0.started.elapsed().as_secs_f64()
     }
@@ -512,15 +507,13 @@ impl TextureOptions {
     pub const LINEAR: Self = Self;
 }
 
-/// RGBA pixels on their way to the renderer.
 pub struct ColorImage {
     pub size: [usize; 2],
     pub(crate) bgra: Vec<u8>,
 }
 
 impl ColorImage {
-    /// `rgba` is straight (not premultiplied) RGBA, as the album art and shell icons arrive. GPUI's atlas wants
-    /// BGRA, so the red and blue channels are swapped here, the same way GPUI's own image loader does it.
+    /// `rgba` is straight, not premultiplied; GPUI's atlas wants BGRA.
     pub fn from_rgba_unmultiplied(size: [usize; 2], rgba: &[u8]) -> Self {
         let mut bgra = rgba.to_vec();
         for px in bgra.as_chunks_mut::<4>().0.iter_mut() {
@@ -545,7 +538,6 @@ impl TextureHandle {
     }
 }
 
-/// `Image::new(tex).corner_radius(r).tint(c).paint_at(ui, rect)`, the three-call shape the pages use.
 pub struct Image {
     tex: TextureHandle,
     radius: Radius,
@@ -572,7 +564,7 @@ impl Image {
     }
 }
 
-/// Only ever used as `Frame::NONE`, to say a text field draws no background of its own.
+/// Only for `Frame::NONE`: a text field draws no background of its own.
 #[derive(Clone, Copy)]
 pub struct Frame;
 
@@ -582,13 +574,11 @@ impl Frame {
 
 // ---- ui
 
-/// The drawing surface for one frame: a painter, the shared context and the interaction bookkeeping.
 pub struct Ui {
     painter: Painter,
     ctx: Context,
     max_rect: Rect,
-    /// Every widget that asked to interact this frame, in registration order, with the clip it was under. The last
-    /// one containing the pointer is the one that gets the next frame's hover and clicks.
+    /// Widgets in registration order with their clip; the last one under the pointer gets the next frame's clicks.
     seen: Vec<(Id, Rect, Rect)>,
 }
 
@@ -625,7 +615,7 @@ impl Ui {
         self.ctx.input_mut(f)
     }
 
-    /// The namespace widget ids hang off. Camel draws one page at a time, so a single root is enough.
+    /// Camel draws one page at a time, so a single root is enough.
     pub fn scope_id(&self) -> Id {
         Id::new("camel")
     }
@@ -634,10 +624,9 @@ impl Ui {
         let clip = self.painter.clip_rect();
         self.seen.push((id, rect, clip));
         let input = self.ctx.0.input.borrow();
-        // Topmost wins, decided at the end of the previous frame. Doing it live would hand the hit to whichever
-        // widget asked first, which is the row rather than the button inside it.
+        // topmost wins, decided at the end of the previous frame: live, the row would win over the button inside it
         let hovered = self.ctx.0.hot.get() == Some(id) && input.pointer.pos.is_some();
-        // a drag belongs to the widget the press started in, even once the pointer has left it
+        // a drag belongs to the widget the press started in
         let owns_press = input.pointer.press_origin.is_some_and(|p| rect.contains(p) && clip.contains(p));
         let dragging = sense.drag && input.pointer.down && owns_press;
         let r = Response {
@@ -653,13 +642,12 @@ impl Ui {
         };
         drop(input);
         if r.clicked {
-            // clicking anything that is not a text field drops the caret, as egui did
+            // a click elsewhere drops the caret
             self.ctx.0.focus.set(None);
         }
         r
     }
 
-    /// Puts a widget in `rect`. The only widget Camel has is the single-line text field.
     pub fn put(&mut self, rect: Rect, widget: TextEdit<'_>) -> Response {
         widget.show(self, rect)
     }
@@ -684,8 +672,6 @@ mod tests {
         assert_ne!(root.with("seek"), root.with("fader"));
     }
 
-    /// A small button drawn inside a big row registers after it, and must be the one that reacts, or the clipboard's
-    /// pin and the shelf's remove button would be dead.
     #[test]
     fn the_last_widget_over_the_pointer_wins_not_the_first() {
         let ctx = Context::detached();
@@ -696,7 +682,7 @@ mod tests {
         });
         let row = Rect::from_min_size(Pos2::ZERO, vec2(50.0, 10.0));
         let button = Rect::from_min_size(pos2(40.0, 0.0), vec2(10.0, 10.0));
-        // the first frame only records which widgets are where
+        // the first frame only records the widgets
         let mut ui = Ui::new(ctx.clone(), Rect::EVERYTHING);
         ui.interact(row, Id::new("row"), Sense::click());
         ui.interact(button, Id::new("pin"), Sense::click());
@@ -715,7 +701,6 @@ mod tests {
         ctx.input_mut(|i| i.pointer.pos = Some(pos2(5.0, 5.0)));
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(50.0, 50.0));
         let mut ui = Ui::new(ctx.clone(), Rect::EVERYTHING);
-        // clipped to a region the pointer is not in
         ui.set_clip_rect(Rect::from_min_size(pos2(100.0, 100.0), vec2(50.0, 50.0)));
         ui.interact(rect, Id::new("hidden"), Sense::click());
         ui.finish();
@@ -728,7 +713,7 @@ mod tests {
     fn a_drag_stays_with_the_widget_the_press_started_in() {
         let ctx = Context::detached();
         ctx.input_mut(|i| {
-            i.pointer.pos = Some(pos2(500.0, 500.0)); // pointer has left the widget
+            i.pointer.pos = Some(pos2(500.0, 500.0));
             i.pointer.latest = Some(pos2(500.0, 500.0));
             i.pointer.press_origin = Some(pos2(5.0, 5.0));
             i.pointer.down = true;
@@ -753,7 +738,6 @@ mod tests {
         let ctx = Context::detached();
         let id = Id::new("play");
         assert_eq!(ctx.animate_bool_with_time(id, false, 0.3), 0.0);
-        // a flip starts from where it is now, not from the far end
         let v = ctx.animate_bool_with_time(id, true, 0.3);
         assert!((0.0..0.2).contains(&v), "{v}");
         assert_eq!(ctx.animate_value_with_time(Id::new("instant"), 8.0, 0.0), 8.0);

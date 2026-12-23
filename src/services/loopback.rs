@@ -1,5 +1,4 @@
-//! Captures the sound of one app (and its child processes) with the documented Windows "process loopback" API, no driver
-//! needed. The router mixes these captures and plays them on another output. Format of what comes out: interleaved stereo f32 at 48 kHz.
+//! One app's sound through the "process loopback" API, as interleaved stereo f32 at 48 kHz.
 
 use std::mem::ManuallyDrop;
 use std::sync::{Arc, Condvar, Mutex};
@@ -36,7 +35,7 @@ pub struct ProcessCapture {
 }
 
 impl ProcessCapture {
-    /// Starts capturing the sound `pid` and its child processes play. Needs a COM-initialised thread.
+    /// Includes child processes. Needs a COM-initialised thread.
     pub fn start(pid: u32) -> windows::core::Result<Self> {
         let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
@@ -47,7 +46,7 @@ impl ProcessCapture {
                 },
             },
         };
-        // PROPVARIANT's destructor would free the blob, which lives on this stack, so it must never run
+        // its destructor would free the blob, which lives on this stack
         let blob = ManuallyDrop::new(PROPVARIANT {
             Anonymous: PROPVARIANT_0 {
                 Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
@@ -77,7 +76,7 @@ impl ProcessCapture {
         result.ok()?;
         let client: IAudioClient = unknown.ok_or_else(windows::core::Error::empty)?.cast()?;
 
-        // process loopback has no mix format of its own, so the format is asked for and Windows converts to it
+        // process loopback has no mix format of its own; Windows converts to this one
         let format = WAVEFORMATEX {
             wFormatTag: 3, // WAVE_FORMAT_IEEE_FLOAT
             nChannels: CHANNELS as u16,
@@ -102,7 +101,7 @@ impl ProcessCapture {
         }
     }
 
-    /// Appends what has been captured since the last call to `out` and returns how many frames that was.
+    /// Returns how many frames were appended.
     pub fn read(&mut self, out: &mut Vec<f32>) -> windows::core::Result<usize> {
         let mut frames_total = 0;
         unsafe {
@@ -110,7 +109,7 @@ impl ProcessCapture {
                 let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
                 self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
                 let samples = frames as usize * CHANNELS;
-                // flag 0x2 is AUDCLNT_BUFFERFLAGS_SILENT: the buffer holds no usable data
+                // AUDCLNT_BUFFERFLAGS_SILENT: the buffer holds no usable data
                 if flags & 0x2 != 0 || data.is_null() {
                     out.extend(std::iter::repeat_n(0.0, samples));
                 } else {
@@ -130,7 +129,6 @@ impl Drop for ProcessCapture {
     }
 }
 
-/// Root mean square of interleaved samples, 0 for silence.
 #[cfg(test)]
 pub fn rms(samples: &[f32]) -> f32 {
     if samples.is_empty() {
@@ -150,10 +148,7 @@ mod tests {
         assert!((rms(&[0.5, -0.5, 0.5, -0.5]) - 0.5).abs() < 1e-6);
     }
 
-    /// Does muting an app's audio session also silence what process loopback captures of it? The answer decides how a
-    /// driverless mixer can keep the original sound from playing twice. Plays a quiet looped sound from a child
-    /// PowerShell for about five seconds and changes only that child's own session volume and mute.
-    /// Run it by hand: `cargo test --bin camel session_mute_and_process_loopback -- --ignored --nocapture`
+    /// Plays a quiet sound: `cargo test --bin camel session_mute_and_process_loopback -- --ignored --nocapture`
     #[test]
     #[ignore = "plays a quiet sound for a few seconds on the default output"]
     fn session_mute_and_process_loopback() {
@@ -167,7 +162,6 @@ mod tests {
         let script = format!("$p = New-Object Media.SoundPlayer '{sound}'; $p.PlayLooping(); Start-Sleep 25");
         let mut child = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).spawn().unwrap();
         let mut mixer = Mixer::new().unwrap();
-        // wait until the child's audio session shows up, and turn it down to a whisper
         let started = Instant::now();
         let slot = loop {
             mixer.refresh().unwrap();

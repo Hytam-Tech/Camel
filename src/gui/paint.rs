@@ -1,6 +1,4 @@
-//! The painter: pages call it exactly as they called egui's, and it records a display list that `render` replays into
-//! GPUI once the frame's layout is done. Recording instead of painting straight through is what keeps `Painter`
-//! cheap to clone and `&self`, and it is also what lets `ui::scaled` rescale what a closure just drew.
+//! Records a display list that `render` replays into GPUI, which is what lets `ui::scaled` rescale what was just drawn.
 
 use super::Context;
 use super::text::{FontId, Galley, LayoutJob};
@@ -10,7 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// A corner radius. egui took `impl Into<CornerRadius>`, so the pages pass both `5.0` and `5`.
+/// From both `5.0` and `5`.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Radius(pub f32);
 
@@ -46,15 +44,13 @@ impl Stroke {
     }
 }
 
-/// Which side of the rectangle's edge the stroke sits on.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum StrokeKind {
     Inside,
     Middle,
 }
 
-/// A triangle soup with a colour per vertex, for the shapes a rounded rectangle cannot make: the notch's flared ears
-/// and the filled area under a graph.
+/// For the shapes a rounded rectangle cannot make: the notch's ears and the area under a graph.
 #[derive(Clone, Default)]
 pub struct Mesh {
     pub vertices: Vec<(Pos2, Color32)>,
@@ -86,7 +82,7 @@ pub enum Shape {
         fill: Color32,
         stroke: Stroke,
     },
-    /// A filled and/or stroked polygon. `closed` also closes the stroke back to the first point.
+    /// `closed` also closes the stroke back to the first point.
     Poly {
         points: Vec<Pos2>,
         fill: Color32,
@@ -123,7 +119,6 @@ impl Shape {
         Self::Mesh(mesh)
     }
 
-    /// `points` cut into `dash` long pieces with `gap` between them, following the path.
     pub fn dashed_line(points: &[Pos2], stroke: Stroke, dash: f32, gap: f32) -> Vec<Self> {
         let mut out = Vec::new();
         let (period, mut at) = (dash + gap, 0.0f32);
@@ -134,7 +129,7 @@ impl Shape {
                 continue;
             }
             let dir = (b - a) / len;
-            // `at` carries the position within the dash period across segment joins, so the pattern never restarts
+            // `at` carries on across corners, so the pattern never restarts
             let mut t = -(at % period);
             while t < len {
                 let (s, e) = (t.max(0.0), (t + dash).min(len));
@@ -206,7 +201,7 @@ impl Painter {
         self.clip
     }
 
-    /// A painter onto the same display list that clips to `rect` as well.
+    /// Same display list, clipped to `rect` as well.
     pub fn with_clip_rect(&self, rect: Rect) -> Self {
         Self { list: self.list.clone(), clip: self.clip.intersect(rect), ctx: self.ctx.clone() }
     }
@@ -224,13 +219,12 @@ impl Painter {
         list.extend(shapes.into_iter().map(|shape| Entry { clip: self.clip, shape }));
     }
 
-    /// How many shapes have been recorded; the mark `scaled` takes before it runs a drawing closure.
+    /// The mark `scaled` takes before it runs a drawing closure.
     pub fn len(&self) -> usize {
         self.list.borrow().len()
     }
 
-    /// Rescales everything recorded since `from`. This is how the icons keep their proportions at any size: positions,
-    /// radii and stroke widths move together.
+    /// Positions, radii and stroke widths move together, so icons keep their proportions.
     pub fn transform_since(&self, from: usize, t: TSTransform) {
         for e in self.list.borrow_mut()[from..].iter_mut() {
             e.shape.transform(t);
@@ -279,13 +273,12 @@ impl Painter {
         self.ctx.fonts().layout(job.text, job.font, job.color, job.wrap_width, align)
     }
 
-    /// Paints an already shaped galley with its top-left at `pos`. The colour argument is egui's fallback for
-    /// unstyled sections; the galley already carries the colour it was laid out with.
+    /// `pos` is the top-left; the galley already carries its colour.
     pub fn galley(&self, pos: Pos2, galley: Arc<Galley>, _fallback: Color32) {
         self.add(Shape::Text { pos, galley });
     }
 
-    /// Lays out one line and paints it anchored by `align`. Returns the rectangle it covered.
+    /// Returns the rectangle it covered.
     pub fn text(&self, pos: Pos2, align: Align2, text: impl ToString, font: FontId, color: Color32) -> Rect {
         let galley = self.layout_no_wrap(text.to_string(), font, color);
         let rect = align.anchor_size(pos, galley.size());
@@ -298,20 +291,17 @@ impl Painter {
     }
 }
 
-/// A soft radial glow: concentric discs of falling alpha. GPUI fills a path with one colour, so a per-vertex
-/// gradient fan is not available; rings are the cheap stand-in and read the same at the one size Camel uses it.
+/// Rings of falling alpha: GPUI fills a path with one colour.
 /// shortcut: banding would show on a glow much wider than 60 px, raise RINGS if one is ever drawn bigger.
 pub(crate) fn glow_rings(p: &Painter, c: Pos2, r: f32, col: Color32) {
     const RINGS: usize = 12;
     for i in (0..RINGS).rev() {
         let t = (i + 1) as f32 / RINGS as f32;
-        // alpha falls as (1 - t)^2 like the linear fan did once the discs stack
         p.circle_filled(c, r * t, col.gamma_multiply((1.0 - t) * (1.0 - t) / RINGS as f32 * 6.0));
     }
 }
 
-/// `points` as a filled ribbon `width` wide: one quad per segment, plus a disc at every joint so corners and caps
-/// are round. GPUI has no stroked-path primitive, so this is how every stroke in the UI is drawn.
+/// A filled ribbon with a disc at every joint: GPUI has no stroked-path primitive.
 pub(crate) fn stroke_polyline(points: &[Pos2], closed: bool, width: f32, out: &mut impl FnMut(Shape)) {
     let stroke = Stroke::NONE;
     let half = (width / 2.0).max(0.1);
@@ -334,8 +324,7 @@ pub(crate) fn stroke_polyline(points: &[Pos2], closed: bool, width: f32, out: &m
         let off = vec2(-d.y, d.x) / len * half;
         out(Shape::Poly { points: vec![a + off, b + off, b - off, a - off], fill: Color32::WHITE, stroke, closed: true });
     }
-    // Joints, and on an open path the two caps, keep the ribbon from showing notches where the direction changes.
-    // Below about a pixel the discs are smaller than the ribbon and only cost draw calls.
+    // below about a pixel the discs are smaller than the ribbon and only cost draw calls
     if width > 1.2 {
         for p in points {
             out(Shape::Circle { center: *p, radius: half, fill: Color32::WHITE, stroke });
@@ -351,14 +340,14 @@ mod tests {
     fn a_dashed_line_keeps_its_rhythm_across_corners() {
         let pts = [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0)];
         let dashes = Shape::dashed_line(&pts, Stroke::new(1.0, Color32::WHITE), 6.0, 5.0);
-        // 20 px of path at an 11 px period: dashes start at 0 and 11, and the second one carries on past the corner
+        // 11 px period: dashes start at 0 and 11, the second one carries on past the corner
         assert_eq!(dashes.len(), 2);
         let ends = |s: &Shape| match s {
             Shape::Poly { points, .. } => (points[0], points[1]),
             _ => panic!("not a line"),
         };
         assert_eq!(ends(&dashes[0]), (pos2(0.0, 0.0), pos2(6.0, 0.0)));
-        // 1 px into the second segment is 11 px along the path, so the rhythm did not restart at the corner
+        // 11 px along the path
         assert_eq!(ends(&dashes[1]), (pos2(10.0, 1.0), pos2(10.0, 7.0)));
     }
 

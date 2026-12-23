@@ -1,8 +1,4 @@
-//! Calendar events from an iCalendar (.ics) text: the plain events and the repeating ones (RRULE with DAILY, WEEKLY with
-//! BYDAY, MONTHLY and YEARLY, INTERVAL, COUNT, UNTIL and EXDATE), turned into the occurrences that fall in a time window.
-//!
-//! Times with a `TZID` are read as local time of this PC, and the rest of RRULE (BYSETPOS, BYMONTHDAY lists and so on) is
-//! not understood: such an event shows only its first occurrence.
+//! Events from an iCalendar (.ics) text. `TZID` times are read as local, and only common RRULE parts are understood.
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday};
 use std::collections::HashSet;
@@ -16,10 +12,10 @@ pub struct Event {
     pub all_day: bool,
 }
 
-/// The most occurrences of one repeating event that are looked at, so a rule like "every day, for ever" costs little.
+/// Occurrences looked at per repeating event, so an endless rule costs little.
 const MAX_STEPS: usize = 3000;
 
-/// Lines that continue the one before them (they start with a space or a tab) are joined to it.
+/// A line that starts with a space or a tab continues the one before it.
 fn unfold(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for raw in text.lines() {
@@ -35,7 +31,7 @@ fn unescape(s: &str) -> String {
     s.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
 }
 
-/// "DTSTART;TZID=Europe/Oslo:20261124T093000" is the name "DTSTART", its parameters and the value.
+/// "DTSTART;TZID=Europe/Oslo:20261124T093000" as name, parameters and value.
 fn split_line(line: &str) -> Option<(String, String, String)> {
     let (head, value) = line.split_once(':')?;
     let mut parts = head.split(';');
@@ -44,11 +40,11 @@ fn split_line(line: &str) -> Option<(String, String, String)> {
 }
 
 fn local_to_ts(naive: NaiveDateTime) -> Option<i64> {
-    // a time that does not exist (the clock jumped forward) or exists twice takes the earlier reading
+    // a time that does not exist or exists twice (clock changes) takes the earlier reading
     Local.from_local_datetime(&naive).earliest().map(|t| t.timestamp())
 }
 
-/// A DTSTART, DTEND or EXDATE value: (the time as local wall-clock, whether it is a whole day).
+/// The time as local wall-clock, and whether it is a whole day.
 fn parse_time(value: &str, params: &str) -> Option<(NaiveDateTime, bool)> {
     let v = value.trim();
     if v.len() == 8 || params.contains("VALUE=DATE") && !params.contains("DATE-TIME") {
@@ -96,7 +92,7 @@ fn parse_duration(s: &str) -> Option<Duration> {
 }
 
 fn weekday_of(code: &str) -> Option<Weekday> {
-    // "MO", "1MO" and "-1FR" all mean the weekday; the count in front is not understood
+    // "1MO" and "-1FR" mean the weekday; the count is not understood
     match code.trim_start_matches(|c: char| c.is_ascii_digit() || c == '-' || c == '+') {
         "MO" => Some(Weekday::Mon),
         "TU" => Some(Weekday::Tue),
@@ -109,7 +105,7 @@ fn weekday_of(code: &str) -> Option<Weekday> {
     }
 }
 
-/// The starts of a repeating event, in order, as local wall-clock times, up to `limit`.
+/// In order, as local wall-clock times, up to `limit`.
 fn occurrences(start: NaiveDateTime, rule: &str, limit: NaiveDateTime) -> Vec<NaiveDateTime> {
     let get = |key: &str| rule.split(';').find_map(|p| p.strip_prefix(key).and_then(|v| v.strip_prefix('=')));
     let interval = get("INTERVAL").and_then(|v| v.parse::<i64>().ok()).filter(|v| *v > 0).unwrap_or(1);
@@ -157,7 +153,6 @@ fn occurrences(start: NaiveDateTime, rule: &str, limit: NaiveDateTime) -> Vec<Na
             for i in 0..MAX_STEPS as i64 {
                 let months = i * step;
                 let total = i64::from(start.year()) * 12 + i64::from(start.month0()) + months;
-                // a day that the month does not have (the 31st in April) is skipped
                 let Some(date) = NaiveDate::from_ymd_opt((total / 12) as i32, (total % 12) as u32 + 1, start.day()) else {
                     if total / 12 > i64::from(end.year()) + 1 {
                         break;
@@ -197,7 +192,7 @@ fn expand(raw: &Raw, from: i64, to: i64, out: &mut Vec<Event>) {
     }
 }
 
-/// The occurrences of the events in `text` that start before `to` and end after `from`, by start time.
+/// Those that start before `to` and end after `from`, by start time.
 pub fn events(text: &str, from: i64, to: i64) -> Vec<Event> {
     let mut out = Vec::new();
     let mut current: Option<Raw> = None;
@@ -225,7 +220,6 @@ pub fn events(text: &str, from: i64, to: i64) -> Vec<Event> {
     out
 }
 
-/// The local time of a unix time as text ("%a %H:%M"), for scripts.
 pub fn format_time(ts: i64, fmt: &str) -> String {
     DateTime::from_timestamp(ts, 0).map(|t| t.with_timezone(&Local).format(fmt).to_string()).unwrap_or_default()
 }

@@ -1,5 +1,4 @@
-//! "time tokyo" and "until 25 dec" answers for Spotlight: the time in another city, and the days left to a date.
-//! Time zones come from Windows, so daylight saving is right without shipping a time zone database.
+//! "time tokyo" and "until 25 dec" for Spotlight, with Windows' own time zones.
 
 use chrono::{Datelike, Local, NaiveDate, NaiveDateTime};
 
@@ -39,7 +38,6 @@ fn city(name: &str) -> Option<(&'static str, &'static str)> {
     CITIES.iter().find(|(names, ..)| names.contains(&name.as_str())).map(|(_, display, zone)| (*display, *zone))
 }
 
-/// The wall clock in a Windows time zone right now.
 fn now_in(zone_key: &str) -> Option<NaiveDateTime> {
     use windows::Win32::Foundation::SYSTEMTIME;
     use windows::Win32::System::SystemInformation::GetSystemTime;
@@ -65,7 +63,7 @@ fn now_in(zone_key: &str) -> Option<NaiveDateTime> {
     None
 }
 
-/// "+2 h", "-13 h", "+5:30 h" or "same time", the gap between two clocks.
+/// "+2 h", "+5:30 h" or "same time".
 fn gap_label(minutes: i64) -> String {
     if minutes == 0 {
         return "same time as here".to_owned();
@@ -74,7 +72,7 @@ fn gap_label(minutes: i64) -> String {
     if m % 60 == 0 { format!("{sign}{} h from here", m / 60) } else { format!("{sign}{}:{:02} h from here", m / 60, m % 60) }
 }
 
-/// Which city a query asks the time of: "time tokyo", "time in tokyo", "tokyo time".
+/// "time tokyo", "time in tokyo", "tokyo time".
 fn time_query(q: &str) -> Option<&str> {
     let q = q.trim();
     let lower = q.to_lowercase();
@@ -94,7 +92,7 @@ fn month(word: &str) -> Option<u32> {
     (w.len() >= 3).then(|| MONTHS.iter().position(|m| w.starts_with(m)).map(|i| i as u32 + 1)).flatten()
 }
 
-/// "2026-12-25", "25 dec", "dec 25", "25 december 2026". Without a year it is the next such day.
+/// "2026-12-25", "25 dec", "dec 25", "25 december 2026"; without a year the next such day.
 pub fn parse_date(s: &str, today: NaiveDate) -> Option<NaiveDate> {
     let s = s.trim().to_lowercase().replace(',', " ");
     if let Ok(d) = NaiveDate::parse_from_str(&s, "%Y-%m-%d") {
@@ -122,7 +120,6 @@ fn countdown_query(q: &str) -> Option<&str> {
     ["days until ", "days to ", "countdown ", "until "].iter().find_map(|p| lower.strip_prefix(p).and_then(|rest| q.get(q.len().checked_sub(rest.len())?..)))
 }
 
-/// "Today", "Tomorrow", "1 day", "44 days", or "N days ago" for the past.
 fn days_label(days: i64) -> String {
     match days {
         0 => "Today".to_owned(),
@@ -133,7 +130,7 @@ fn days_label(days: i64) -> String {
     }
 }
 
-/// (title, detail) for a query that asks the time somewhere or the days to a date; None for anything else.
+/// (title, detail); None for any other query.
 pub fn answer(query: &str) -> Option<(String, String)> {
     if let Some(name) = time_query(query) {
         let (display, zone) = city(name)?;

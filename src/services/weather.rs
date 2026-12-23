@@ -1,5 +1,4 @@
-//! Temperature and humidity where you are. The place comes from Windows location (or a city you type), the weather from
-//! Open-Meteo, which needs no account. Only rounded coordinates leave the PC, and only while the weather is switched on.
+//! Weather from Open-Meteo. Only rounded coordinates leave the PC, and only while the weather is switched on.
 
 use serde::Deserialize;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -22,7 +21,6 @@ pub enum Status {
     Off,
     Loading,
     Ready(Weather),
-    /// Windows gave no location and no city is set.
     NoLocation,
     Failed(String),
 }
@@ -53,7 +51,7 @@ impl Service {
                         None => Status::NoLocation,
                         Some(at) => fetch(at).map_or_else(Status::Failed, Status::Ready),
                     };
-                    // location permission can be switched on any time, so a missing location is asked for again soon
+                    // location permission can be switched on any time
                     wait = if matches!(status, Status::NoLocation) { Duration::from_secs(60) } else { REFRESH };
                     *state.lock().unwrap_or_else(PoisonError::into_inner) = status;
                 }
@@ -88,12 +86,12 @@ impl Service {
     }
 }
 
-/// Coordinates rounded to two decimals (about a kilometre): enough for the weather, too coarse to find a house.
+/// To about a kilometre: enough for the weather, too coarse to find a house.
 fn round(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-/// Latitude and longitude of the typed city, otherwise of the PC according to Windows.
+/// Of the typed city, otherwise of the PC according to Windows.
 fn locate(city: &str) -> Option<(f64, f64)> {
     if !city.is_empty() {
         return geocode(city);
@@ -173,12 +171,12 @@ pub fn parse(json: &str) -> Option<Weather> {
     })
 }
 
-/// "Asia/Jakarta" is "Jakarta", "America/New_York" is "New York": the nearest thing to a place name in the answer.
+/// "America/New_York" is "New York".
 pub fn place_from_timezone(zone: &str) -> String {
     zone.rsplit('/').next().unwrap_or(zone).replace('_', " ")
 }
 
-/// A short description of a WMO weather code.
+/// Of a WMO weather code.
 pub fn describe(code: u8) -> &'static str {
     match code {
         0 => "Clear",
@@ -230,8 +228,7 @@ mod tests {
         assert_eq!(round(106.845_67), 106.85);
     }
 
-    /// Asks Windows for the location and prints only whether it worked, never the coordinates.
-    /// Run it by hand: `cargo test --bin camel locates_this_pc -- --ignored --nocapture`
+    /// Never prints the coordinates: `cargo test --bin camel locates_this_pc -- --ignored --nocapture`
     #[test]
     #[ignore = "uses the Windows location service and the network"]
     fn locates_this_pc_and_gets_weather() {

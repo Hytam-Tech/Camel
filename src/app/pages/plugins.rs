@@ -5,8 +5,6 @@ const MAX_CARDS: usize = 3;
 const MAX_ROWS: usize = 5;
 
 impl Notch {
-    /// One card for each plugin: its name, the lines it set with `rows()` and, in red, what went wrong with it.
-    /// With no plugin, a hint where to put one.
     pub(crate) fn tab_plugins(&mut self, ui: &mut egui::Ui, o: egui::Pos2, a: f32) {
         let p = ui.painter().clone();
         let middle = o + vec2(OPEN_W / 2.0, 92.0);

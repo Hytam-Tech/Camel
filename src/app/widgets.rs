@@ -3,12 +3,11 @@
 use crate::media;
 use crate::prelude::*;
 
-/// Baseline of a single-line galley, measured from its top edge.
 pub(crate) fn baseline(g: &egui::Galley) -> f32 {
     g.baseline()
 }
 
-/// True while the pointer is over `rect`, even when a child widget sits on top of it.
+/// True even when a child widget sits on top.
 pub(crate) fn over(ui: &egui::Ui, rect: Rect) -> bool {
     ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| rect.contains(p))
 }
@@ -48,8 +47,7 @@ pub(crate) fn shorten(s: &str, max: usize) -> String {
     s.chars().take(max - 1).chain(['…']).collect()
 }
 
-/// One line of bold text, shrunk in 0.5 px steps (down to 8 px) until it is at most `room` wide. Display scaling
-/// changes glyph widths, so a fixed size that fits at 100% can overflow at 125% or 150%.
+/// Shrinks the text until it fits `room`: display scaling changes glyph widths, so a fixed size can overflow.
 pub(crate) fn fit_bold(p: &egui::Painter, text: &str, size: f32, room: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
     let mut size = size;
     loop {
@@ -61,8 +59,7 @@ pub(crate) fn fit_bold(p: &egui::Painter, text: &str, size: f32, room: f32, colo
     }
 }
 
-/// Text wrapped to `width`; when it needs more than one row, the rows are centred on each other instead of left-aligned.
-/// Paint it with its `rect` centre on the wanted centre: a centred galley's rows start at a different x than a left one.
+/// Paint it with its `rect` centre on the wanted centre: a centred galley's rows start at another x than a left one.
 pub(crate) fn wrap_centered(p: &egui::Painter, text: String, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
     let plain = p.layout(text.clone(), font.clone(), color, width);
     if plain.line_count() < 2 {
@@ -81,7 +78,7 @@ pub(crate) fn hsv(h: f32, s: f32, v: f32) -> Color32 {
     Color32::from_rgb((f(5.0) * 255.0) as u8, (f(3.0) * 255.0) as u8, (f(1.0) * 255.0) as u8)
 }
 
-/// Mean art colour, brightened so it stays readable on black.
+/// Mean art colour, brightened to stay readable on black.
 pub(crate) fn accent(a: &media::Art) -> Color32 {
     let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
     for px in a.rgba.as_chunks::<4>().0.iter().step_by(7) {
@@ -96,10 +93,8 @@ pub(crate) fn accent(a: &media::Art) -> Color32 {
     Color32::from_rgb((r as f32 * k).min(255.0) as u8, (g as f32 * k).min(255.0) as u8, (b as f32 * k).min(255.0) as u8)
 }
 
-/// Text from a player, a lyrics file or the clipboard without the invisible characters that follow an emoji (variation
-/// selectors, zero-width joiners). No font draws them, so they would show as empty boxes.
+/// Drops invisible characters, such as those after an emoji: no font draws them, so they show as boxes.
 pub(crate) fn clean_text(s: &str) -> String {
-    // Zero-width and direction marks, soft hyphen, BOM and tag characters: the emoji font has a coloured box for some of them
     s.chars()
         .filter(|c| {
             !matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}'

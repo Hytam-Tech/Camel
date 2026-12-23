@@ -1,5 +1,4 @@
-//! The `Notch` app state and the frame loop. `ui()` picks the mode (closed pill, open page, toast, Spotlight), springs
-//! the body size, resizes the OS window to fit (`fit_window`) and calls the page drawer for the current `Tab`.
+//! The `Notch` app state and the frame loop.
 
 pub(crate) mod dock_view;
 mod draw;
@@ -42,7 +41,6 @@ fn tab_icon(t: Tab) -> fn(&egui::Painter, egui::Pos2, Color32) {
     }
 }
 
-/// The short name shown beside the icon of the chosen tab.
 fn tab_name(t: Tab) -> &'static str {
     match t {
         Tab::Media => "Media",
@@ -99,8 +97,6 @@ pub(crate) enum Tab {
 pub(crate) const MAIN_TABS: [Tab; 12] =
     [Tab::Media, Tab::Mixer, Tab::Plugins, Tab::Clock, Tab::Timer, Tab::Tasks, Tab::Shelf, Tab::Clipboard, Tab::Agents, Tab::Controls, Tab::Stats, Tab::Apps];
 
-/// The pages in four groups. In the tab bar a group is one unit: closed it is one icon, chosen it opens to show its
-/// pages, and the page you are on shows its name.
 pub(crate) const GROUPS: [(&str, &[Tab]); 4] = [
     ("Media", &[Tab::Media, Tab::Mixer, Tab::Plugins]),
     ("Time", &[Tab::Clock, Tab::Timer, Tab::Tasks]),
@@ -141,11 +137,10 @@ struct Toast {
     title: String,
     body: String,
     until: Instant,
-    /// A 0..1 bar under the title: the volume HUD.
+    /// A 0..1 bar under the title.
     level: Option<f32>,
 }
 
-/// Critically damped spring (response 0.42 s).
 struct Spring {
     x: f32,
     v: f32,
@@ -184,13 +179,12 @@ struct Spot {
     query: String,
     sel: usize,
     hits: Vec<spotlight::Hit>,
-    /// Row that asked for a second Enter (restart, shut down, sign out, quit a program).
+    /// Row that asked for a second Enter.
     armed: Option<usize>,
-    /// The exchange-rate version the rows were made with; when new rates arrive the search runs again.
     rates_version: u32,
 }
 
-/// A shell icon from the worker: the file it is for, and its size and RGBA pixels (None when Windows has no icon).
+/// The file, and its icon's size and RGBA pixels (None when Windows has none).
 type IconReply = (PathBuf, Option<([usize; 2], Vec<u8>)>);
 
 pub(crate) struct Notch {
@@ -200,20 +194,17 @@ pub(crate) struct Notch {
     tab: Tab,
     prev_tab: Tab,
     tab_at: Instant,
-    /// Which group of switches the Settings page shows.
     settings_page: usize,
-    /// The page last open in each group, which a closed group returns to when it is clicked.
     group_last: [Tab; 4],
     w: Spring,
     h: Spring,
-    /// OS window size; only changes when a transition starts or ends, never per frame.
+    /// Only changes when a transition starts or ends, never per frame.
     win: Vec2,
     last_top: f32,
-    /// Animated body rect from the last paint, in window coordinates.
     shape: Rect,
     trim_at: Instant,
     mode: Mode,
-    /// The mode before the last change, and the size the open panel had: the open panel fades out over the shrinking shape.
+    /// The mode before the last change, and the open panel's size: it fades out over the shrinking shape.
     prev_mode: Mode,
     open_size: Vec2,
     mode_at: Instant,
@@ -225,26 +216,25 @@ pub(crate) struct Notch {
     logo_tex: Option<(Arc<media::Art>, egui::TextureHandle)>,
     mixer: Option<mixer::Mixer>,
     mixer_at: Instant,
-    /// An app name being dragged to another mixer channel: its key and the name to show.
+    /// An app being dragged to another mixer channel: its key and the name to show.
     mixer_drag: Option<(String, String)>,
     shelf: Vec<PathBuf>,
     shelf_scroll: usize,
     history: clipboard::History,
-    /// Thumbnail textures of the pictures in the history, by picture id.
+    /// By picture id.
     clip_thumbs: std::collections::HashMap<u64, egui::TextureHandle>,
     clip_scroll: usize,
     clip_query: String,
-    /// The row Enter pastes, counted in the filtered list.
+    /// Counted in the filtered list.
     clip_sel: usize,
-    /// When the hotkey opened the clipboard page. It stays open without the pointer until it is closed or loses focus.
+    /// When the hotkey opened the clipboard page, which then stays open without the pointer.
     clip_opened: Option<Instant>,
     /// The last window in front that is not Camel's: where a picked item is pasted.
     last_app: Option<paste::Target>,
     paste: Option<paste::Paste>,
     focus: focus::Focus,
-    /// Text being typed into the timer, and whether the field was just opened (it takes focus once).
+    /// The text typed, and whether the field was just opened (it takes focus once).
     timer_edit: Option<(String, bool)>,
-    /// Apps tab data, loaded when the tab opens and dropped when it closes.
     apps: Option<Vec<apps::App>>,
     startups: Option<Vec<apps::Startup>>,
     apps_startup: bool,
@@ -252,27 +242,24 @@ pub(crate) struct Notch {
     apps_query: String,
     apps_scroll: usize,
     apps_n: usize,
-    /// An uninstaller we started, watched until its registry entry disappears.
     pending: Option<(apps::App, Instant)>,
     leftovers: Option<Vec<PathBuf>>,
     leftover_name: String,
-    /// Set after a Clean up left locked files behind: the next click deletes them for good at restart.
+    /// The next Clean up deletes what was locked for good at restart.
     leftovers_locked: bool,
     toast: Option<Toast>,
     clip_seq: u32,
     prev_charging: Option<bool>,
     low_warned: bool,
     spot: Spot,
-    /// Real shell-icon textures for Spotlight rows, by file path. `None` = extraction failed (don't retry).
+    /// `None` = extraction failed, not tried again.
     spot_icons: std::collections::HashMap<PathBuf, Option<egui::TextureHandle>>,
-    /// Paths already sent to the icon worker, and the channel its answers come back on.
     spot_icons_asked: std::collections::HashSet<PathBuf>,
     spot_icon_tx: std::sync::mpsc::Sender<IconReply>,
     spot_icon_rx: std::sync::mpsc::Receiver<IconReply>,
     index: spotlight::Index,
     hotkey: Option<Hotkeys>,
     tray: Tray,
-    /// 24-hour clock and the Windows animation setting, read from Windows every few seconds.
     h24: bool,
     reduce_motion: bool,
     sys_at: Instant,
@@ -281,7 +268,6 @@ pub(crate) struct Notch {
     net: Option<system::Network>,
     online: Option<bool>,
     output: Option<String>,
-    /// Keep awake: no screen timeout, no sleep.
     awake: bool,
     master: Option<mixer::Master>,
     master_at: Instant,
@@ -290,49 +276,40 @@ pub(crate) struct Notch {
     last_frame: Instant,
     swipe: f32,
     tab_scroll: f32,
-    /// Media page shows the scrolling lyrics instead of the player controls.
     lyrics_view: bool,
-    /// Fractional index of the lyric line the view is scrolled to.
     lyric_pos: f32,
-    /// Width the closed notch wants for the lyric line it shows, 0 when it shows none. Set while drawing.
+    /// Set while drawing, 0 without a lyric line.
     lyric_w: std::cell::Cell<f32>,
-    /// Height the closed notch wants below the pill for that line, which grows when the line wraps.
     lyric_h: std::cell::Cell<f32>,
-    /// The size the closed notch keeps for lyrics (width, height, when it last had to grow), and the line last shown with when it appeared.
+    /// (width, height, when it last had to grow), and the line last shown with when it appeared.
     lyric_hold: std::cell::Cell<(f32, f32, Instant)>,
     lyric_last: std::cell::RefCell<(String, String, Instant)>,
-    /// Seconds the lyrics are ahead of the player for the current track, and which track that is.
+    /// Seconds the lyrics are ahead of the player, and for which track.
     lyric_offset: f64,
     lyric_track: String,
     updater: update::Updater,
-    /// Plays the apps' sound through another output while `settings.route_to` names one.
     pub(crate) router: Option<router::Router>,
-    /// The outputs to choose from for `router`, read every few seconds.
     pub(crate) route_devices: Vec<(String, String)>,
     weather: weather::Service,
-    /// Claude Code sessions, and the state each had last time so a change can be announced once.
+    /// The state each session had last time, so a change is announced once.
     agents: agents::Service,
     downloads: downloads::Service,
     plugins: plugins::Service,
-    /// The text of a clipboard picture being read, while Windows works on it.
     ocr: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     agents_seen: std::collections::HashMap<String, agents::Status>,
-    /// Wi-Fi and Bluetooth, and the mute state of the microphone and speakers as the controls page last read them.
     radios: radios::Radios,
     controls_at: Instant,
     mic_muted: Option<bool>,
     speakers_muted: Option<bool>,
-    /// What is being typed into the Tasks page, and how far its list is scrolled.
     task_input: String,
     tasks_scroll: usize,
     reminders: reminders::Reminders,
-    /// The reminder that fired last, for Snooze.
+    /// For Snooze.
     last_fired: Option<reminders::Reminder>,
-    /// The player shown last, to say so when it changes.
     source: String,
     launched: Instant,
     update_at: Option<Instant>,
-    /// A check the user asked for, so its outcome is reported even when nothing is new.
+    /// Its outcome is reported even when nothing is new.
     update_asked: bool,
     update_announced: Option<String>,
 }
@@ -368,7 +345,7 @@ impl Notch {
             win: Vec2::ZERO,
             last_top: 0.0,
             shape: Rect::NOTHING,
-            // first trim ~2 s after launch, then every 30 s of idle
+            // first trim ~2 s after launch
             trim_at: Instant::now() - Duration::from_secs(28),
             mode: Mode::Compact,
             prev_mode: Mode::Compact,
@@ -492,7 +469,6 @@ impl Notch {
         self.toast = Some(Toast { icon, title: title.to_owned(), body, until: Instant::now() + Duration::from_millis(2800), level: None });
     }
 
-    /// The volume HUD: a short toast with a bar.
     fn show_volume(&mut self, (level, muted): (f32, bool)) {
         let title = if muted { "Muted" } else { "Volume" };
         self.toast = Some(Toast {
@@ -532,7 +508,6 @@ impl Notch {
         self.show_toast(ToastIcon::Awake, if on { "Keeping this PC awake" } else { "Sleep is allowed again" }, "Screen and sleep timers".to_owned());
     }
 
-    /// Runs the row picked in Spotlight.
     fn run_hit(&mut self, h: &spotlight::Hit) {
         match &h.action {
             Some(a) => self.run_action(a.clone()),
@@ -554,7 +529,7 @@ impl Notch {
             Shutdown => actions::power("/s"),
             SignOut => actions::power("/l"),
             KeepAwake => self.set_awake(!self.awake),
-            // the speakers' mute shows up in the volume HUD by itself
+            // the volume HUD shows it
             Mute(false) => {
                 mixer::toggle_mute(false);
             }
@@ -648,7 +623,7 @@ impl Notch {
         }
     }
 
-    /// Enter or a click on row `i`. Risky actions arm the row first and only run on the second one.
+    /// Risky actions arm the row first and only run on the second Enter or click.
     fn activate(&mut self, i: usize) {
         let Some(h) = self.spot.hits.get(i).cloned() else { return };
         if h.action.as_ref().is_some_and(|a| a.needs_confirm()) && self.spot.armed != Some(i) {
@@ -737,7 +712,7 @@ impl Notch {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
-    /// Closes the list without pasting and gives the keyboard back to the app that had it.
+    /// Gives the keyboard back to the app that had it.
     pub(crate) fn close_clipboard(&mut self) {
         self.clip_opened = None;
         if let Some(app) = self.last_app {
@@ -745,7 +720,6 @@ impl Notch {
         }
     }
 
-    /// Finishes a paste once the other app has the keyboard again.
     fn poll_paste(&mut self) {
         let Some(end) = self.paste.as_mut().and_then(paste::Paste::poll) else { return };
         self.paste = None;
@@ -777,8 +751,7 @@ impl Notch {
         }
     }
 
-    /// The dock runs in its own window and shows what the notch already watches: it follows the settings from here,
-    /// whichever path changed them, and its media buttons come back through here to the one media service.
+    /// The dock follows the settings from here, and its media buttons come back here to the one media service.
     fn feed_dock(&mut self) {
         if dock_view::wants_info() {
             self.monitor.refresh_detail(false);
@@ -792,7 +765,7 @@ impl Notch {
         };
         let battery = stats.battery.map(|b| (b, stats.charging));
         let detail = &self.monitor.detail;
-        // always there, so the panel has something to show the moment it opens
+        // always there, so the panel is not empty when it opens
         let info = s.dock.then(|| dock_view::Info {
             battery,
             cpu: stats.cpu,
@@ -861,7 +834,7 @@ impl Notch {
         }
     }
 
-    /// Volume HUD: watches master volume and mute. The Mixer tab has its own sliders, so it stays quiet there.
+    /// Quiet on the Mixer tab, which has its own sliders.
     fn poll_volume(&mut self) {
         if !self.settings.volume_hud {
             self.last_vol = None;
@@ -912,7 +885,6 @@ impl Notch {
         self.show_toast(ToastIcon::Clipboard, "Copied", body);
     }
 
-    /// Watches an uninstaller we started until its registry entry is gone, then looks for leftovers.
     fn poll_uninstall(&mut self) {
         let Some((app, started)) = &self.pending else { return };
         if apps::installed(app) {
@@ -932,7 +904,7 @@ impl Notch {
         self.show_toast(ToastIcon::Apps, &format!("{} removed", shorten(&app.name, 22)), body);
     }
 
-    /// Windows settings every few seconds; the keyboard every tick, because a Caps Lock toast has to feel immediate.
+    /// The keyboard is read every tick: a Caps Lock toast has to feel immediate.
     fn poll_system(&mut self) {
         if self.sys_at.elapsed() > Duration::from_secs(5) {
             self.sys_at = Instant::now();
@@ -948,8 +920,7 @@ impl Notch {
         }
     }
 
-    /// Keeps the router running while an output is chosen: starts it, and starts it again when it failed because the
-    /// output was gone (headphones unplugged) and is back.
+    /// Also starts it again when its output was gone (headphones unplugged) and is back.
     fn poll_router(&mut self) {
         self.route_devices = system::render_devices();
         let id = self.settings.route_to.clone();
@@ -1019,7 +990,6 @@ impl Notch {
         monitor::beep();
     }
 
-    /// Starts reading the text in a picture. The result is picked up by `poll_ocr`.
     pub(crate) fn read_picture(&mut self, w: u32, h: u32, rgba: Vec<u8>) {
         if self.ocr.is_some() {
             return;
@@ -1032,7 +1002,6 @@ impl Notch {
         self.show_toast(ToastIcon::Clipboard, "Reading the picture", "One moment".to_owned());
     }
 
-    /// Puts the text Windows read from a picture on the clipboard and says so.
     fn poll_ocr(&mut self) {
         let Some(rx) = &self.ocr else { return };
         let Ok(result) = rx.try_recv() else { return };
@@ -1049,21 +1018,19 @@ impl Notch {
         }
     }
 
-    /// Shows the toasts the plugins asked for. Of several at once the last one stays on screen; the dock keeps them all.
+    /// Of several at once the last one stays on screen; the dock keeps them all.
     fn poll_plugins(&mut self) {
         for (title, body) in self.plugins.take_toasts() {
             self.show_toast(ToastIcon::Apps, &title, body);
         }
     }
 
-    /// Tells when a browser download is done.
     fn poll_downloads(&mut self) {
         for name in self.downloads.take_finished() {
             self.show_toast(ToastIcon::Download, "Download finished", shorten(&name, 40));
         }
     }
 
-    /// Tells once when a Claude Code session that was working is done or waits for you.
     fn poll_agents(&mut self) {
         use agents::Status;
         let now = self.agents.sessions();
@@ -1099,12 +1066,11 @@ impl Notch {
         self.prev_charging = Some(charging);
     }
 
-    /// Scroll and middle-click while the notch is open.
     fn gestures(&mut self, hover: Option<egui::Pos2>, scroll: Vec2, middle: bool) {
         if middle && self.tab == Tab::Media {
             self.media.send(media::Cmd::Toggle);
         }
-        // scroll over the tab row switches pages; elsewhere it scrolls the page content
+        // over the tab row, scrolling switches pages
         let in_top = hover.is_some_and(|p| p.y < 34.0);
         if in_top {
             self.tab_scroll += scroll.y;
@@ -1136,16 +1102,13 @@ impl Notch {
                 bump(&mut self.tasks_scroll, self.reminders.list().len().saturating_sub(3));
             }
             if step != 0 && self.tab == Tab::Clipboard {
-                // three rows a notch: this list is long
                 let n = self.history.items().len();
                 (0..3).for_each(|_| bump(&mut self.clip_scroll, n.saturating_sub(clip_rows(n))));
             }
         }
     }
 
-    /// Springs the body towards its size for `mode` and keeps the OS window just big enough around it.
-    /// Resizing the window every frame tears, so it only changes when a transition starts (grow to the destination
-    /// at once) or ends (shrink after the shape settled). Returns the target size and whether the shape still moves.
+    /// The window is only resized when a transition starts or ends: doing it every frame tears. Returns the target size and whether it moves.
     fn fit_window(&mut self, ctx: &egui::Context, mode: Mode, dt: f32) -> (Vec2, bool) {
         let target = match mode {
             Mode::Spot => vec2(SPOT_W, 52.0 + if self.spot.hits.is_empty() { 0.0 } else { 8.0 + 40.0 * self.spot.hits.len() as f32 }),
@@ -1157,6 +1120,8 @@ impl Notch {
                     MIXER_H
                 } else if self.tab == Tab::Stats {
                     STATS_H
+                } else if self.tab == Tab::Agents && self.settings.agents {
+                    AGENTS_H
                 } else if self.tab == Tab::Clipboard {
                     clip_h(self.history.items().len())
                 } else if self.tab == Tab::Settings && self.settings_page == 0 {
@@ -1190,7 +1155,7 @@ impl Notch {
         let snap = |v: f32| (v * ppp).ceil() / ppp;
         let want = vec2(snap(target.x + 2.0 * EAR), snap(win_h));
         let win = if shape_moving { self.win.max(want) } else { want };
-        // Spotlight floats at 22% of the screen height like macOS; everything else hangs from the top edge.
+        // Spotlight floats at 22% of the screen height; everything else hangs from the top edge
         let monitor = ctx.input(|i| i.viewport().monitor_size);
         let top = if mode == Mode::Spot { monitor.map_or(0.0, |m| (m.y * 0.22).round()) } else { 0.0 };
         if win != self.win || top != self.last_top {
@@ -1204,7 +1169,6 @@ impl Notch {
         (target, shape_moving)
     }
 
-    /// Checks shortly after launch and then daily, if allowed; tells the user once about a new version.
     fn poll_update(&mut self, ctx: &egui::Context) {
         if self.updater.restart_due() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1212,7 +1176,7 @@ impl Notch {
         }
         let due = match self.update_at {
             None => self.launched.elapsed() > Duration::from_secs(20),
-            // a failed check (offline, GitHub down) is tried again after an hour instead of a day
+            // a failed check is tried again after an hour
             Some(t) => t.elapsed() > Duration::from_secs(if matches!(self.updater.status(), update::Status::Failed(_)) { 3600 } else { 24 * 3600 }),
         };
         if self.settings.auto_update && due {
@@ -1237,7 +1201,6 @@ impl Notch {
         }
     }
 
-    /// The Update button and the `update` command: install what was found, otherwise look again.
     pub(crate) fn update_action(&mut self) {
         match self.updater.status() {
             update::Status::Available(r) => {
@@ -1253,7 +1216,6 @@ impl Notch {
         }
     }
 
-    /// Says which app the media page now follows when it changes, for example after a click on the album art.
     fn note_player(&mut self, source: &str) {
         if source != self.source {
             if !self.source.is_empty() && !source.is_empty() {
@@ -1263,9 +1225,7 @@ impl Notch {
         }
     }
 
-    /// Does what a change of page needs once: restarts the fade, and drops what the old page loaded. It runs again just
-    /// before a page is drawn, so a click in the tab bar starts the fade in that same frame; without that the new page
-    /// shows at full strength for one frame, then dips to nothing and fades in.
+    /// Also runs just before a page is drawn, or a new page flashes at full strength for one frame before it fades in.
     pub(crate) fn sync_tab(&mut self) {
         if self.tab == self.prev_tab {
             return;
@@ -1288,7 +1248,6 @@ impl Notch {
         }
     }
 
-    /// The text `diagnostics` copies. It names devices and apps, so it is shown to nobody until the user pastes it.
     fn diagnostics(&self) -> String {
         let output = system::audio_output().map_or_else(|| "none".to_owned(), |(_, name)| name);
         let sessions: Vec<(String, usize, f32, bool)> = mixer::Mixer::new()
@@ -1308,7 +1267,6 @@ impl crate::gui::window::App for Notch {
     /// Runs while the window is hidden too, unlike `ui`.
     fn logic(&mut self, ctx: &egui::Context) {
         ctx.request_repaint_after(Duration::from_millis(250));
-        // before anything can bring Camel to the front
         self.last_app = paste::Target::in_front().or(self.last_app);
         self.poll_window(ctx);
         self.poll_hotkey(ctx);
@@ -1325,7 +1283,7 @@ impl crate::gui::window::App for Notch {
         self.poll_downloads();
         self.poll_plugins();
         self.poll_ocr();
-        // after the clipboard, so its "Copied" does not replace the reason a paste did not happen
+        // after the clipboard, so "Copied" does not replace the reason a paste failed
         self.poll_paste();
     }
 
@@ -1352,7 +1310,7 @@ impl crate::gui::window::App for Notch {
                 i.viewport().focused,
             )
         });
-        // the window can be larger than the shape mid-transition; transparent margins do not count as hover
+        // mid-transition the window is larger than the shape; its transparent margin is not hover
         let slack = if self.settings.minimal && self.mode == Mode::Compact { MINIMAL_WIN_H } else { 2.0 };
         let hover = hover.filter(|p| self.shape.expand2(vec2(EAR, slack)).contains(*p));
         if hover.is_some() {
@@ -1416,7 +1374,7 @@ impl crate::gui::window::App for Notch {
         self.sync_tab();
         let fading = self.tab_at.elapsed() < Duration::from_millis(200);
         let moving = shape_moving || fading;
-        // 30 fps is plenty for the equalizer and progress bar; full rate only while something springs
+        // 30 fps is plenty unless something springs
         let wake = if moving {
             0 // next vsync: paced by the display, not by a timer
         } else if m.playing {
@@ -1438,7 +1396,6 @@ impl crate::gui::window::App for Notch {
         }
 
         'panel: {
-            // the shape springs around the window centre; content keeps its final layout and is clipped to the shape
             let win_rect = ui.max_rect();
             let (w, h) = (self.w.x.max(40.0), self.h.x.max(20.0));
             let body = Rect::from_min_size(pos2(win_rect.center().x - w / 2.0, win_rect.top()), vec2(w, h));
@@ -1454,8 +1411,7 @@ impl crate::gui::window::App for Notch {
             }
             ui.set_clip_rect(body.intersect(ui.clip_rect()));
 
-            // Leaving the open panel: its content fades out while the shape is still shrinking. Cutting it at once left a
-            // big empty black box for a moment.
+            // its content fades out while the shape shrinks, or a big empty black box is left for a moment
             if self.prev_mode == Mode::Open && !matches!(mode, Mode::Open | Mode::Spot) {
                 let out = 1.0 - (self.mode_at.elapsed().as_secs_f32() / 0.12).clamp(0.0, 1.0);
                 if out > 0.0 {

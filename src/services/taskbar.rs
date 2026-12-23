@@ -1,10 +1,4 @@
-//! The Windows taskbar while Camel's dock replaces it: hiding it, always giving it back with the auto-hide setting the
-//! user had, reserving the dock's strip of screen, listing the windows, and the shell keys the dock presses.
-//!
-//! The taskbar is hidden by switching it to auto-hide (so it stops reserving its strip) and hiding its windows. The
-//! setting it had is written to `%APPDATA%\Camel\taskbar-state` first, so it can be put back by whoever runs next:
-//! Camel when the dock is switched off or Camel quits, the `--watch-taskbar` process when Camel is killed or crashes,
-//! the next start, or `camel.exe --restore-taskbar`.
+//! The Windows taskbar while the dock replaces it; its setting is saved to disk first, so any later run can give it back.
 
 use crate::dock::WinInfo;
 use std::path::PathBuf;
@@ -17,19 +11,19 @@ use windows::core::w;
 const ABS_AUTOHIDE: u32 = 0x1;
 const ABS_ALWAYSONTOP: u32 = 0x2;
 
-/// Set while this process has the taskbar hidden; the panic hook gives it back only then.
+/// Set while this process has the taskbar hidden.
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 
 fn state_path() -> Option<PathBuf> {
     crate::settings::data_dir().map(|d| d.join("taskbar-state"))
 }
 
-/// Whether a hidden taskbar's original setting is on disk: Camel hid it and did not give it back.
+/// Camel hid the taskbar and did not give it back.
 pub fn saved() -> bool {
     state_path().is_some_and(|p| p.exists())
 }
 
-/// The setting as saved. The file is user-writable, so only the two auto-hide bits are ever taken from it.
+/// The file is user-writable, so only the two auto-hide bits are taken from it.
 fn parse_state(text: &str) -> Option<u32> {
     text.trim().parse::<u32>().ok().map(|s| s & (ABS_AUTOHIDE | ABS_ALWAYSONTOP))
 }
@@ -38,8 +32,7 @@ fn bar_data(hwnd: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: hwnd, ..Default::default() }
 }
 
-/// Explorer's own taskbar window. Camel (`tray::Host`) and other shells put windows of the same class in front of it, so
-/// it is told apart by its process: the one that owns the desktop. None while Explorer is not running.
+/// Camel and other shells put windows of the same class in front, so it is told apart by the process that owns the desktop.
 pub fn explorer_tray() -> Option<HWND> {
     use windows::Win32::UI::WindowsAndMessaging::GetShellWindow;
     // SAFETY: no arguments.
@@ -48,9 +41,9 @@ pub fn explorer_tray() -> Option<HWND> {
         return None;
     }
     let mut after = None;
-    // a window that closes meanwhile ends the walk early, and a list that keeps changing does not hold it here
+    // bounded, because the list can change while it is walked
     for _ in 0..32 {
-        // SAFETY: a static class name, and a window handle Windows gave.
+        // SAFETY: a static class name and a handle Windows gave.
         let h = unsafe { FindWindowExW(None, after, w!("Shell_TrayWnd"), None) }.ok().filter(|h| !h.is_invalid())?;
         if pid_of(h) == shell {
             return Some(h);
@@ -64,7 +57,7 @@ fn primary_tray() -> HWND {
     explorer_tray().unwrap_or_default()
 }
 
-/// The taskbar of the main screen and the ones of the other screens.
+/// Of every screen.
 fn trays() -> Vec<HWND> {
     let mut out = vec![primary_tray()];
     let mut after = HWND::default();
@@ -90,9 +83,7 @@ fn set_state(s: u32) {
     unsafe { SHAppBarMessage(ABM_SETSTATE, &mut d) };
 }
 
-/// Hides the taskbar on every screen, saving its setting first. Safe to call again and again: it puts back only
-/// what Explorer brought back (a restarted Explorer, a new screen). Returns false, and hides nothing, when the setting
-/// could not be saved, because then nothing could give the taskbar back as it was.
+/// Safe to repeat. Hides nothing and returns false when the setting could not be saved: nothing could give it back.
 pub fn hide() -> bool {
     let Some(path) = state_path() else { return false };
     if !path.exists() {
@@ -116,8 +107,7 @@ pub fn hide() -> bool {
     true
 }
 
-/// Gives the taskbar back: the saved auto-hide setting, then its windows. Showing the windows is harmless when they
-/// were never hidden, so this is safe to call from anywhere and more than once.
+/// Safe to call from anywhere and more than once.
 pub fn restore() {
     if let Some(path) = state_path() {
         if let Some(s) = std::fs::read_to_string(&path).ok().as_deref().and_then(parse_state) {
@@ -126,20 +116,21 @@ pub fn restore() {
         let _ = std::fs::remove_file(&path);
     }
     HIDDEN.store(false, Ordering::Relaxed);
+    // a window the dock was minimizing when Camel ended
+    crate::genie::release_all();
     for t in trays() {
         let _ = unsafe { ShowWindow(t, SW_SHOWNA) };
     }
 }
 
-/// For the panic hook and the exit paths: gives the taskbar back only if this process took it.
+/// For the panic hook and the exit paths.
 pub fn restore_if_hidden() {
     if HIDDEN.load(Ordering::Relaxed) {
         restore();
     }
 }
 
-/// Starts `camel.exe --watch-taskbar <pid>` once per run: a small second process that waits for this one to end, however
-/// it ends (Quit, a crash, Task Manager), and then gives the taskbar back.
+/// A second process that gives the taskbar back however this one ends.
 pub fn spawn_watchdog() {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if STARTED.swap(true, Ordering::Relaxed) {
@@ -156,7 +147,6 @@ pub fn spawn_watchdog() {
     }
 }
 
-/// The watchdog's whole life: wait for `pid` to end, then restore the taskbar.
 pub fn watch(pid: u32) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
@@ -169,11 +159,10 @@ pub fn watch(pid: u32) {
     restore();
 }
 
-/// The message Explorer would send about the reserved strip. Nothing needs to answer it: the dock re-reserves its strip
-/// on its own when Explorer restarts.
+/// Nothing needs to answer it: the dock re-reserves its strip when Explorer restarts.
 const APPBAR_CALLBACK: u32 = WM_APP + 0x51;
 
-/// The main screen's rectangle in physical pixels.
+/// In physical pixels.
 pub fn primary_monitor() -> RECT {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint};
@@ -184,8 +173,7 @@ pub fn primary_monitor() -> RECT {
     mi.rcMonitor
 }
 
-/// Reserves a strip `height` physical pixels tall along the bottom of the main screen for `hwnd`, so maximized windows
-/// stop above the dock. Explorer frees the strip by itself when the window is destroyed, even after a crash.
+/// In physical pixels. Explorer frees the strip when the window is destroyed, even after a crash.
 pub fn reserve(hwnd: isize, height: i32) {
     let hwnd = HWND(hwnd as *mut std::ffi::c_void);
     let mut d = bar_data(hwnd);
@@ -204,7 +192,7 @@ pub fn unreserve(hwnd: isize) {
     unsafe { SHAppBarMessage(ABM_REMOVE, &mut d) };
 }
 
-/// The pointer and a window's rectangle, both in physical screen pixels.
+/// In physical screen pixels.
 pub fn pointer_and_rect(h: isize) -> Option<(windows::Win32::Foundation::POINT, RECT)> {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
@@ -216,7 +204,6 @@ pub fn pointer_and_rect(h: isize) -> Option<(windows::Win32::Foundation::POINT, 
     Some((p, r))
 }
 
-/// The pointer rests on the bottom edge of the main screen, which brings back a dock that hides itself.
 pub fn pointer_at_bottom() -> bool {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
@@ -225,7 +212,7 @@ pub fn pointer_at_bottom() -> bool {
     unsafe { GetCursorPos(&mut p) }.is_ok() && p.y >= m.bottom - 2 && (m.left..m.right).contains(&p.x)
 }
 
-/// Explorer's taskbar window, which is replaced when Explorer restarts; a new one means the strip must be reserved again.
+/// A new one means Explorer restarted and the strip must be reserved again.
 pub fn tray_id() -> isize {
     primary_tray().0 as isize
 }
@@ -237,12 +224,12 @@ fn pid_of(hwnd: HWND) -> u32 {
     pid
 }
 
-/// The program's name without its folder and ".exe", empty when it cannot be read.
+/// Without folder and ".exe"; empty when it cannot be read.
 pub fn program_name(pid: u32) -> String {
     PathBuf::from(process_info(pid).0).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// The program file of a process, and the packaged app it runs as (empty for an ordinary program).
+/// The program file, and the packaged app it runs as (empty for an ordinary program).
 fn process_info(pid: u32) -> (String, String) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
@@ -263,8 +250,7 @@ fn process_info(pid: u32) -> (String, String) {
     (exe, app)
 }
 
-/// A window's program and packaged app. A Store app's frame belongs to ApplicationFrameHost; the app itself owns the
-/// CoreWindow inside it, so that is where its app id is read. A suspended app has none inside, and stays unnamed.
+/// A Store app's frame belongs to ApplicationFrameHost; the app owns the CoreWindow inside it.
 fn program_of(hwnd: HWND) -> (String, String) {
     use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
     let (exe, app) = process_info(pid_of(hwnd));
@@ -276,7 +262,7 @@ fn program_of(hwnd: HWND) -> (String, String) {
     (exe, app)
 }
 
-/// Every top-level window, topmost first, described for `dock::is_task_window`.
+/// Topmost first.
 pub fn windows() -> Vec<WinInfo> {
     use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -318,7 +304,7 @@ pub fn windows() -> Vec<WinInfo> {
         .collect()
 }
 
-/// The window in front, unless it belongs to Camel itself.
+/// None when it is one of Camel's.
 pub fn foreground() -> Option<isize> {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     let h = unsafe { GetForegroundWindow() };
@@ -327,36 +313,37 @@ pub fn foreground() -> Option<isize> {
     (!h.is_invalid() && pid != std::process::id()).then_some(h.0 as isize)
 }
 
-fn hwnd(h: isize) -> HWND {
+pub(crate) fn hwnd(h: isize) -> HWND {
     HWND(h as *mut std::ffi::c_void)
 }
 
-/// Brings a window forward, restoring it first when it is minimized. Windows only lets the process that had the last
-/// input do this; the click on the dock was that input.
+pub fn minimized(h: isize) -> bool {
+    // SAFETY: Windows checks the handle.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd(h)) }.as_bool()
+}
+
+/// Windows only lets the process that had the last input do this.
 pub fn focus(h: isize) {
-    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindowAsync};
+    use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SetForegroundWindow, ShowWindowAsync};
     unsafe {
-        if IsIconic(hwnd(h)).as_bool() {
+        if minimized(h) {
             let _ = ShowWindowAsync(hwnd(h), SW_RESTORE);
         }
         let _ = SetForegroundWindow(hwnd(h));
     }
 }
 
-/// The window in front, Camel's own included; 0 for the moment there is none.
+/// Camel's own included; 0 for the moment there is none.
 pub fn front() -> isize {
     // SAFETY: no arguments.
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize
 }
 
-/// Gives a window the keyboard, unless it is minimized or gone. Like `focus`, it only works in answer to the user's input.
+/// Only works in answer to the user's input, like `focus`.
 pub fn bring_front(h: isize) {
-    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow};
-    // SAFETY: Windows checks the handle; a stale one makes both calls fail.
-    unsafe {
-        if !IsIconic(hwnd(h)).as_bool() {
-            let _ = SetForegroundWindow(hwnd(h));
-        }
+    if !minimized(h) {
+        // SAFETY: Windows checks the handle.
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd(h)) };
     }
 }
 
@@ -365,7 +352,7 @@ pub fn minimize(h: isize) {
     let _ = unsafe { ShowWindowAsync(hwnd(h), SW_MINIMIZE) };
 }
 
-/// A live picture of another window, drawn by DWM into a rectangle of the dock's own window. Dropping it stops it.
+/// A live DWM picture of another window; dropping it stops it.
 pub struct Thumb(isize);
 
 impl Thumb {
@@ -374,21 +361,21 @@ impl Thumb {
         unsafe { DwmRegisterThumbnail(hwnd(dest), hwnd(source)) }.ok().map(Self)
     }
 
-    /// The source window's size in physical pixels, for the aspect ratio.
+    /// In physical pixels.
     pub fn source_size(&self) -> (i32, i32) {
         use windows::Win32::Graphics::Dwm::DwmQueryThumbnailSourceSize;
         unsafe { DwmQueryThumbnailSourceSize(self.0) }.map_or((16, 10), |s| (s.cx.max(1), s.cy.max(1)))
     }
 
-    /// Shows it in `rect`, in physical pixels of the dock window's client area.
-    pub fn show(&self, rect: RECT) {
+    /// `rect` is in physical pixels of the destination's client area.
+    pub fn show(&self, rect: RECT, opacity: u8) {
         use windows::Win32::Graphics::Dwm::{
             DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmUpdateThumbnailProperties,
         };
         let props = DWM_THUMBNAIL_PROPERTIES {
             dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
             rcDestination: rect,
-            opacity: 255,
+            opacity,
             fVisible: true.into(),
             fSourceClientAreaOnly: false.into(),
             ..Default::default()
@@ -403,42 +390,38 @@ impl Drop for Thumb {
     }
 }
 
-/// Opens Explorer with the program's file selected, as the user.
 pub fn open_location(exe: &std::path::Path) {
     let explorer = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join("explorer.exe");
-    // a Windows path cannot contain a quote, so quoting it is enough to keep it one argument
+    // a Windows path cannot contain a quote
     let args = format!("/select,\"{}\"", exe.display());
     std::thread::spawn(move || crate::platform::open_unelevated(explorer.as_os_str(), &args));
 }
 
-/// Starts `target` through Explorer with the "runas" verb, so Windows shows its own UAC prompt. Camel's own rights are
-/// never handed down: started from an elevated Camel directly it would get them without asking.
+/// Through Explorer, so Windows shows its own UAC prompt instead of the program inheriting Camel's rights.
 pub fn run_as_admin(target: &std::path::Path) {
     let target = target.as_os_str().to_owned();
     std::thread::spawn(move || crate::platform::shell_execute_unelevated(&target, "", "runas"));
 }
 
-/// Starts a pinned program or packaged app as the user.
 pub fn launch(target: &crate::dock::Target) {
     let name = std::ffi::OsString::from(target.shell_name());
     std::thread::spawn(move || crate::platform::open_unelevated(&name, ""));
 }
 
-/// Asks a window to close, the way its own close button would; it may still ask to save.
+/// It may still ask to save.
 pub fn close(h: isize) {
     use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
     let _ = unsafe { PostMessageW(Some(hwnd(h)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
-/// Whether "End task" may end the program at `exe`: not a part of Windows, not Camel, and not the frame that hosts
-/// every Store app at once.
+/// Not a part of Windows, not Camel, and not the frame that hosts every Store app.
 fn endable(exe: &str) -> bool {
     let name = exe.rsplit('\\').next().unwrap_or_default().to_lowercase();
     let name = name.trim_end_matches(".exe");
     !name.is_empty() && name != "applicationframehost" && !crate::actions::protected(name)
 }
 
-/// The process behind a window, when it may be ended. A Store app's is the one owning the CoreWindow in its frame.
+/// A Store app's process is the one owning the CoreWindow in its frame.
 fn end_target(h: isize) -> Option<u32> {
     use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
     let mut pid = pid_of(hwnd(h));
@@ -453,7 +436,7 @@ pub fn can_end(windows: &[isize]) -> bool {
     windows.iter().any(|w| end_target(*w).is_some())
 }
 
-/// Ends the programs behind these windows at once, as Task Manager does: nothing gets to save.
+/// As Task Manager does: nothing gets to save.
 pub fn end_task(windows: &[isize]) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
@@ -468,7 +451,7 @@ pub fn end_task(windows: &[isize]) {
     }
 }
 
-/// Presses the Windows key, alone (Start) or with a letter (`D` shows the desktop).
+/// Alone (Start) or with a letter (`D` shows the desktop).
 pub fn press_win(with: Option<u8>) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LWIN,
@@ -500,7 +483,7 @@ mod tests {
 
     #[test]
     fn the_taskbar_state_can_be_read() {
-        // the value depends on the PC; this proves the call is wired and nothing outside the two bits comes back
+        // the value depends on the PC
         assert_eq!(state() & !(ABS_AUTOHIDE | ABS_ALWAYSONTOP), 0);
     }
 }

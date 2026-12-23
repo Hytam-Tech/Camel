@@ -1,8 +1,4 @@
-//! Replays a recorded display list into GPUI.
-//!
-//! Two things GPUI does not have are built here: strokes (it fills paths, it does not stroke them, so every outline
-//! becomes a ribbon of quads with a disc at each joint) and per-vertex colours (a path has one colour, so a mesh is
-//! drawn one colour group at a time).
+//! Replays a display list into GPUI, building the strokes and per-vertex colours it lacks.
 
 use super::paint::{Entry, Mesh, Radius, Shape, Stroke, StrokeKind, stroke_polyline};
 use super::text::hsla;
@@ -32,8 +28,7 @@ fn shape_into(shape: Shape, window: &mut Window, cx: &mut App) {
                 window.paint_quad(quad(bounds(rect), px(radius.0), hsla(fill), px(0.0), hsla(Color32::TRANSPARENT), BorderStyle::Solid));
             }
             if !is_blank(stroke) {
-                // GPUI draws a quad's border inside its bounds, which is egui's `Inside`; the other two kinds grow
-                // the rectangle so the ribbon straddles or sits outside the edge instead
+                // GPUI draws a quad's border inside its bounds, so the other kinds grow the rectangle
                 let grown = match kind {
                     StrokeKind::Inside => rect,
                     StrokeKind::Middle => rect.expand(stroke.width / 2.0),
@@ -57,7 +52,6 @@ fn shape_into(shape: Shape, window: &mut Window, cx: &mut App) {
                 let mut ribbon = Vec::new();
                 stroke_polyline(&points, closed, stroke.width, &mut |s| ribbon.push(s));
                 for s in ribbon {
-                    // `stroke_polyline` leaves the colour to the caller so it can be reused for any stroke
                     shape_into(recolor(s, stroke.color), window, cx);
                 }
             }
@@ -66,9 +60,8 @@ fn shape_into(shape: Shape, window: &mut Window, cx: &mut App) {
         Shape::Mesh(mesh) => mesh_into(mesh, window),
         Shape::Image { rect, radius, tex, tint } => {
             let _ = window.paint_image(bounds(rect), bounds(rect), gpui_kit::Corners::all(px(radius.0)), tex.inner(), 0, false);
-            // GPUI cannot tint an image, so a fade is drawn as the black body showing through on top. The art only
-            // ever sits on the near-black notch, so this matches what tinting towards transparent looked like.
-            // shortcut: a tint that is not a plain white fade would be wrong; none of the pages use one.
+            // GPUI cannot tint an image, so a fade is a black layer over it
+            // shortcut: only right for a plain white fade on the black notch; none of the pages use another tint
             let a = f32::from(tint.a()) / 255.0;
             if a < 1.0 {
                 let scrim = Color32::BLACK.gamma_multiply(1.0 - a);
@@ -90,15 +83,14 @@ fn recolor(shape: Shape, color: Color32) -> Shape {
     }
 }
 
-/// A filled polygon. GPUI fills any closed outline by winding, so concave shapes are right too.
+/// Filled by winding, so concave shapes are right too.
 fn fan(points: &[Pos2]) -> Option<Path> {
     let mut path = PathBuilder::fill();
     path.add_polygon(&points.iter().map(|p| pt(*p)).collect::<Vec<_>>(), true);
     path.build().ok()
 }
 
-/// Triangles grouped by colour, so a mesh needs one path per colour instead of one per triangle. The colour of a
-/// triangle is the mean of its corners: exact for the flat-filled meshes Camel draws.
+/// One path per colour instead of one per triangle, coloured by the mean of the corners.
 fn mesh_into(mesh: Mesh, window: &mut Window) {
     let mut groups: Vec<(Color32, PathBuilder)> = Vec::new();
     for tri in mesh.indices.as_chunks::<3>().0.iter() {

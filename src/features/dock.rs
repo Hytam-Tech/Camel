@@ -1,20 +1,17 @@
-//! The dock that replaces the taskbar: which windows get a button, how they group with the pinned apps, what a click
-//! does, and the pins file. Pure logic; `services::taskbar` talks to Windows and `app::dock_view` draws it.
+//! The dock's logic: which windows get a button, how they group with the pins, what a click does.
 
 use std::path::{Path, PathBuf};
 
-/// One top-level window as Windows describes it, read by `taskbar::windows`.
 #[derive(Clone, Debug, Default)]
 pub struct WinInfo {
     pub hwnd: isize,
     pub title: String,
-    /// Full path of the program that owns the window, empty when it could not be read.
+    /// Empty when it could not be read.
     pub exe: String,
-    /// The packaged app it belongs to (a Store app, or a packaged desktop app such as Windows Terminal), empty for an
-    /// ordinary program.
+    /// Empty for an ordinary program.
     pub app_id: String,
     pub visible: bool,
-    /// DWM hides it: a suspended Store app, or a window on another virtual desktop.
+    /// A suspended Store app, or a window on another virtual desktop.
     pub cloaked: bool,
     pub owned: bool,
     pub tool: bool,
@@ -22,8 +19,7 @@ pub struct WinInfo {
     pub no_activate: bool,
 }
 
-/// The rule Alt+Tab and the taskbar use: a visible, uncloaked, titled window that is either unowned or asks for a
-/// taskbar button, and is not a tool or no-activate window unless it asks for one.
+/// The rule Alt+Tab and the taskbar use.
 pub fn is_task_window(w: &WinInfo) -> bool {
     if !w.visible || w.cloaked || w.title.trim().is_empty() {
         return false;
@@ -34,7 +30,7 @@ pub fn is_task_window(w: &WinInfo) -> bool {
     !w.owned && !w.tool && !w.no_activate
 }
 
-/// What a dock button starts and takes its icon from: a program file, or a packaged app by its AppUserModelID.
+/// A program file, or a packaged app by its AppUserModelID.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Exe(PathBuf),
@@ -42,7 +38,7 @@ pub enum Target {
 }
 
 impl Target {
-    /// Stable identity, the same for a pin and for the windows it groups.
+    /// The same for a pin and for the windows it groups.
     pub fn key(&self) -> String {
         match self {
             Self::Exe(p) => p.to_string_lossy().to_lowercase(),
@@ -50,7 +46,6 @@ impl Target {
         }
     }
 
-    /// The name the shell knows it by: what is started, and what its icon is asked for.
     pub fn shell_name(&self) -> String {
         match self {
             Self::Exe(p) => p.to_string_lossy().into_owned(),
@@ -65,7 +60,8 @@ impl Target {
         }
     }
 
-    fn name(&self) -> String {
+    /// Used until the shell has told the real name.
+    pub fn name(&self) -> String {
         match self {
             Self::Exe(p) => p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
             // "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App": the part before the publisher hash reads best
@@ -74,8 +70,7 @@ impl Target {
     }
 }
 
-/// How a window is grouped. A packaged app is grouped by its app id: Store apps all run inside ApplicationFrameHost,
-/// so their program file says nothing about which app they are. A window with neither is a button of its own.
+/// By app id first: Store apps all run inside ApplicationFrameHost, so their program file says nothing.
 fn target_of(w: &WinInfo) -> Option<Target> {
     if valid_app_id(&w.app_id) {
         return Some(Target::App(w.app_id.clone()));
@@ -84,21 +79,18 @@ fn target_of(w: &WinInfo) -> Option<Target> {
     (!exe.is_empty() && !exe.ends_with(r"\applicationframehost.exe")).then(|| Target::Exe(PathBuf::from(&w.exe)))
 }
 
-/// One dock button: a pinned program, a running one, or both.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
-    /// Stable identity: `Target::key`, or `window:<hwnd>` for a window that has nothing to start.
+    /// `Target::key`, or `window:<hwnd>` for a window that has nothing to start.
     pub key: String,
     pub target: Option<Target>,
     pub title: String,
-    /// Its windows, topmost first.
+    /// Topmost first.
     pub windows: Vec<isize>,
     pub pinned: bool,
 }
 
-/// Pinned programs first, in pin order, then running programs in the order they first appeared. `order` remembers
-/// that order across refreshes: Windows lists windows by z-order, which changes on every focus change, and buttons that
-/// jumped around on every click would be impossible to aim at.
+/// `order` keeps running programs in place: Windows lists by z-order, which would shuffle the buttons on every click.
 pub fn build_items(pins: &[Target], windows: &[WinInfo], order: &mut Vec<String>) -> Vec<Item> {
     let mut items: Vec<Item> =
         pins.iter().map(|t| Item { key: t.key(), target: Some(t.clone()), title: t.name(), windows: Vec::new(), pinned: true }).collect();
@@ -133,23 +125,19 @@ pub enum Click {
     Minimize(isize),
 }
 
-/// What a click on `item` does, given the window the user was last working in: start a program that is not running,
-/// bring its window forward, minimize it when it already is in front, and step through its windows when it has several.
-pub fn on_click(item: &Item, foreground: isize) -> Option<Click> {
+/// `foreground` can lag behind, so a window that is `minimized` by now is brought back.
+pub fn on_click(item: &Item, foreground: isize, minimized: impl Fn(isize) -> bool) -> Option<Click> {
     let Some(first) = item.windows.first() else { return item.target.clone().map(Click::Launch) };
     match item.windows.iter().position(|w| *w == foreground) {
-        Some(_) if item.windows.len() == 1 => Some(Click::Minimize(foreground)),
+        Some(_) if item.windows.len() == 1 && !minimized(foreground) => Some(Click::Minimize(foreground)),
         Some(i) => Some(Click::Focus(item.windows[(i + 1) % item.windows.len()])),
         None => Some(Click::Focus(*first)),
     }
 }
 
-/// Pins kept; the file does not grow without end.
 pub const MAX_PINS: usize = 32;
 
-/// A path the dock may start: a local, absolute `.exe`. The pins file is written by the user's own processes, so it
-/// is checked like any other input: a UNC or device path (`\\server\x.exe`, `\\?\...`) would make Windows contact
-/// another machine just to draw its icon, and a document or URL is not a program.
+/// The pins file is user-writable: a UNC or device path would contact another machine just to draw an icon.
 pub fn pinnable(p: &Path) -> bool {
     let s = p.as_os_str().to_string_lossy();
     p.is_absolute()
@@ -160,8 +148,7 @@ pub fn pinnable(p: &Path) -> bool {
         && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
 }
 
-/// A packaged app's id, `PackageFamilyName!AppId`: letters, digits and `._-` around one `!`. Anything else could carry
-/// a path or arguments into the `shell:AppsFolder\<id>` it is started with.
+/// Anything but `Family!App` could carry a path or arguments into `shell:AppsFolder\<id>`.
 pub fn valid_app_id(id: &str) -> bool {
     let Some((family, app)) = id.split_once('!') else { return false };
     let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
@@ -175,8 +162,7 @@ fn valid(t: &Target) -> bool {
     }
 }
 
-/// The pins in a pins file: a JSON array of program paths and `app:<AppUserModelID>` entries. Anything else is
-/// dropped, as are duplicates.
+/// Program paths and `app:<AppUserModelID>` entries; anything else is dropped.
 pub fn parse_pins(text: &str) -> Vec<Target> {
     let list: Vec<String> = serde_json::from_str(text).unwrap_or_default();
     let mut out: Vec<Target> = Vec::new();
@@ -219,7 +205,7 @@ pub fn save_pins(pins: &[Target]) {
     }
 }
 
-/// Pins `target` at the end, or unpins it when it is already pinned. Returns whether anything changed.
+/// Returns whether anything changed.
 pub fn toggle_pin(pins: &mut Vec<Target>, target: &Target) -> bool {
     if let Some(i) = pins.iter().position(|p| p.key() == target.key()) {
         pins.remove(i);
@@ -232,7 +218,7 @@ pub fn toggle_pin(pins: &mut Vec<Target>, target: &Target) -> bool {
     true
 }
 
-/// Moves the pin `from` to where the pin `to` is (dragging one pin onto another). Returns whether anything moved.
+/// Returns whether anything moved.
 pub fn move_pin(pins: &mut Vec<Target>, from: &str, to: &str) -> bool {
     let (Some(a), Some(b)) = (pins.iter().position(|p| p.key() == from), pins.iter().position(|p| p.key() == to)) else { return false };
     if a == b {
@@ -311,10 +297,12 @@ mod tests {
     #[test]
     fn a_click_launches_focuses_minimizes_or_cycles() {
         let mut item = Item { key: "k".into(), target: Some(exe(r"C:\a.exe")), title: "A".into(), windows: vec![], pinned: true };
+        let on_click = |item: &Item, foreground| super::on_click(item, foreground, |_| false);
         assert_eq!(on_click(&item, 0), Some(Click::Launch(exe(r"C:\a.exe"))));
         item.windows = vec![5];
         assert_eq!(on_click(&item, 9), Some(Click::Focus(5)));
         assert_eq!(on_click(&item, 5), Some(Click::Minimize(5)));
+        assert_eq!(super::on_click(&item, 5, |w| w == 5), Some(Click::Focus(5)), "a second click brings it back");
         item.windows = vec![5, 6, 7];
         assert_eq!(on_click(&item, 6), Some(Click::Focus(7)));
         assert_eq!(on_click(&item, 7), Some(Click::Focus(5)), "wraps around");

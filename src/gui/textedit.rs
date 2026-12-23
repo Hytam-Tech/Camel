@@ -1,7 +1,4 @@
-//! The single-line text field: the Spotlight query, the app search, the task line and the timer's length.
-//!
-//! It owns the keys it needs (characters, Backspace, Delete, Home/End, left/right and paste) and lets everything else
-//! through, because the pages read Enter, Escape and the arrows themselves right after drawing the field.
+//! The single-line text field. Enter, Escape and the arrows are left to the page.
 
 use super::{Align2, Color32, CursorIcon, FontId, Frame, Key, Painter, Pos2, Rect, Response, RichText, Sense, Ui, pos2, vec2};
 use std::time::Duration;
@@ -10,7 +7,7 @@ use std::time::Duration;
 pub(crate) struct State {
     /// Caret position as a byte offset into the text.
     caret: usize,
-    /// How far the text is scrolled left so the caret stays in view.
+    /// Scrolled left so the caret stays in view.
     scroll: f32,
 }
 
@@ -40,7 +37,7 @@ impl<'a> TextEdit<'a> {
         self
     }
 
-    /// Camel always draws the field's background itself, so this only ever says "none".
+    /// Only ever says "none".
     pub fn frame(self, _frame: Frame) -> Self {
         self
     }
@@ -91,14 +88,13 @@ impl<'a> TextEdit<'a> {
             let before = p.layout_no_wrap(self.text[..state.caret].to_owned(), self.font.clone(), self.color);
             let caret_x = before.size().x;
             let room = self.desired_width.min(rect.width());
-            // keep the caret inside the field: scroll left once the text in front of it is wider than the room
+            // keep the caret inside the field
             state.scroll = state.scroll.min(caret_x).max(caret_x - room + 2.0).max(0.0);
             let g = p.layout_no_wrap(self.text.clone(), self.font.clone(), self.color);
             let at = pos2(rect.left() - state.scroll, baseline_y - g.size().y / 2.0);
             let h = g.size().y;
             p.galley(at, g, self.color);
             if focused {
-                // a steady blink, and a wake-up so it keeps blinking while nothing else moves
                 ui.ctx().request_repaint_after(Duration::from_millis(250));
                 if ui.ctx().time().rem_euclid(1.0) < 0.5 {
                     caret(&p, pos2(rect.left() - state.scroll + caret_x, baseline_y), h, self.color);
@@ -138,7 +134,7 @@ impl<'a> TextEdit<'a> {
                     Some(Key::Home) => state.caret = 0,
                     Some(Key::End) => state.caret = self.text.len(),
                     Some(Key::A) if m.ctrl => {
-                        // no selection to show, so select-all is "clear and start over", which is what it is used for
+                        // no selection to show, so select-all clears
                         self.text.clear();
                         state.caret = 0;
                     }
@@ -149,7 +145,7 @@ impl<'a> TextEdit<'a> {
                             state.caret += s.len();
                         }
                     }
-                    // Enter, Escape and the up/down arrows belong to the page, not to the field
+                    // these belong to the page
                     Some(Key::Enter | Key::Escape | Key::ArrowUp | Key::ArrowDown | Key::Tab) => eat = false,
                     _ => match press.text.filter(|t| !t.is_empty() && !m.ctrl && !m.alt) {
                         Some(t) => {
@@ -171,7 +167,7 @@ fn caret(p: &Painter, at: Pos2, height: f32, color: Color32) {
     p.rect_filled(Rect::from_center_size(at, vec2(1.5, height.max(10.0) * 0.8)), 0.75, color);
 }
 
-/// The previous character boundary, or the start of the previous word with Ctrl held.
+/// With Ctrl held, the start of the previous word.
 fn prev_boundary(s: &str, from: usize, word: bool) -> usize {
     if from == 0 {
         return 0;

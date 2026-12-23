@@ -1,4 +1,4 @@
-//! Focus timer state. Pure logic: drawing and the end-of-session notice live in the notch module.
+//! Focus timer state.
 
 use std::time::{Duration, Instant};
 
@@ -7,7 +7,6 @@ const MAX: Duration = Duration::from_secs(180 * 60);
 
 const SHORT_BREAK: Duration = Duration::from_secs(5 * 60);
 const LONG_BREAK: Duration = Duration::from_secs(15 * 60);
-/// Focus sessions before the long break.
 pub const ROUNDS: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,13 +17,11 @@ pub enum Phase {
 }
 
 pub struct Focus {
-    /// Length of the current phase.
     total: Duration,
-    /// Time left as of the last pause (or the full length when idle).
+    /// As of the last pause, or the full length when idle.
     left: Duration,
     since: Option<Instant>,
-    /// With rounds on, focus and break follow each other by themselves: focus, break, ... and a long break after the
-    /// fourth focus. `focus_len` is the length the user picked for the focus phase.
+    /// With rounds on, focus and breaks follow each other; `focus_len` is the length the user picked.
     rounds: bool,
     focus_len: Duration,
     phase: Phase,
@@ -50,7 +47,7 @@ impl Focus {
         self.done
     }
 
-    /// Turns rounds on or off. Either way the timer goes back to a stopped focus session.
+    /// Either way the timer goes back to a stopped focus session.
     pub fn set_rounds(&mut self, on: bool) {
         self.rounds = on;
         (self.phase, self.done, self.since) = (Phase::Focus, 0, None);
@@ -84,8 +81,7 @@ impl Focus {
         }
     }
 
-    /// Picks a new length, 1 second to 3 hours. Ignored while running so a stray click cannot wipe a session, and during
-    /// a break, whose length is fixed.
+    /// Ignored while running, so a stray click cannot wipe a session, and during a break, whose length is fixed.
     pub fn set_duration(&mut self, d: Duration) {
         if !self.running() && self.phase == Phase::Focus {
             let d = d.clamp(MIN, MAX);
@@ -93,7 +89,6 @@ impl Focus {
         }
     }
 
-    /// Starts a fresh countdown of `d` right away, replacing whatever was running.
     pub fn start(&mut self, d: Duration, now: Instant) {
         let d = d.clamp(MIN, MAX);
         *self = Self { total: d, left: d, since: Some(now), rounds: self.rounds, focus_len: d, phase: Phase::Focus, done: 0 };
@@ -103,7 +98,6 @@ impl Focus {
         self.set_duration(Duration::from_secs(minutes * 60));
     }
 
-    /// Longer or shorter by `secs`, within the same limits.
     pub fn adjust(&mut self, secs: i64) {
         let t = (self.total.as_secs() as i64 + secs).max(1) as u64;
         self.set_duration(Duration::from_secs(t));
@@ -114,8 +108,7 @@ impl Focus {
         self.since = None;
     }
 
-    /// The phase that just ended, exactly once, when the countdown reaches zero. Without rounds the timer rewinds to
-    /// the full length and stops. With rounds the next phase starts at once.
+    /// The phase that just ended, exactly once. With rounds the next one starts at once.
     pub fn tick(&mut self, now: Instant) -> Option<Phase> {
         if !(self.running() && self.remaining(now).is_zero()) {
             return None;
@@ -143,7 +136,7 @@ impl Focus {
     }
 }
 
-/// What the user types into the timer: "25" is minutes, "25:30" is minutes and seconds. 1 second to 3 hours.
+/// "25" is minutes, "25:30" minutes and seconds; 1 second to 3 hours.
 pub fn parse_duration(s: &str) -> Option<Duration> {
     let s = s.trim();
     let secs = match s.split_once(':') {
@@ -154,7 +147,7 @@ pub fn parse_duration(s: &str) -> Option<Duration> {
     (MIN..=MAX).contains(&d).then_some(d)
 }
 
-/// What is said to a command box: "25", "25:30", "10m", "90s", "1h30m", "10 min", "1 hour 30 minutes".
+/// "25", "25:30", "10m", "90s", "1h30m", "10 min", "1 hour 30 minutes".
 pub fn parse_spoken(s: &str) -> Option<Duration> {
     let s = s.trim().to_lowercase();
     if let Some(d) = parse_duration(&s) {

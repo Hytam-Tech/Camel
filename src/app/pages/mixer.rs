@@ -3,18 +3,16 @@ use crate::channels;
 use crate::mixer;
 use crate::prelude::*;
 
-/// Height of a strip: name, level, fader with its meter, mute button and the apps in the channel.
 const STRIP_H: f32 = 152.0;
-/// The fader ends 8 px above the mute button so the knob at zero (4.5 px below the track end) never touches it.
+/// Ends 8 px above the mute button, so the knob at zero never touches it.
 const FADER: (f32, f32) = (34.0, 95.0);
 
 impl Notch {
-    /// A channel mixer in the style of Elgato Wave Link: apps are grouped into channels, a fader per channel sets the
-    /// volume of every app in it, and an app name can be dragged onto another channel. The last strip is the master.
+    /// Apps are grouped into channels, and an app can be dragged onto another one. The last strip is the master.
     pub(crate) fn tab_mixer(&mut self, ui: &mut egui::Ui, o: egui::Pos2, a: f32) {
-        // the faders show their dragged value, so everything is only read again when no button is held
+        // not while a button is held: the faders show their dragged value
         let due = self.mixer_at.elapsed() > Duration::from_millis(400) && !ui.input(|i| i.pointer.any_down());
-        // a mixer belongs to one output: when the default output changes (headphones plugged in, a device unplugged), make it again
+        // a mixer belongs to one output, so a new default output needs a new one
         if due && self.mixer.as_ref().is_some_and(|m| crate::system::audio_output().is_none_or(|(id, _)| id != m.device_id())) {
             self.mixer = None;
         }
@@ -82,7 +80,7 @@ impl Notch {
             };
             p.rect_filled(Rect::from_x_y_ranges(meter.x_range(), meter.bottom() - height..=meter.bottom()), 2.0, fade(col, a));
 
-            let mute = Rect::from_center_size(pos2(cx, card.top() + 112.0), vec2(w - 14.0, 18.0)); // spans 103..121
+            let mute = Rect::from_center_size(pos2(cx, card.top() + 112.0), vec2(w - 14.0, 18.0));
             let resp = hit(ui, &format!("mute{i}"), mute);
             let (bg, fg) =
                 if muted { (RED.gamma_multiply(0.35), RED) } else { (fill(if resp.hovered() && !empty { 24 } else { 18 }), if empty { DIM } else { GRAY }) };
@@ -118,7 +116,6 @@ impl Notch {
                     }
                 }
                 if shown.is_empty() {
-                    // with nothing playing anywhere, say why the strips are empty instead of ten dashes
                     let text = if silent && i == 2 {
                         "No audio"
                     } else if silent {
@@ -153,9 +150,9 @@ impl Notch {
             self.mixer_drag = Some(drag);
         }
         if let Some((key, name)) = self.mixer_drag.clone() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::None); // a grabbing hand is drawn instead, holding the name
+            ui.ctx().set_cursor_icon(egui::CursorIcon::None); // a grabbing hand is drawn instead
             let pointer = ui.input(|i| i.pointer.latest_pos());
-            // the strips are the channels; the master strip takes no apps
+            // the master strip takes no apps
             let target = pointer.and_then(|pt| cards.iter().take(channels::NAMES.len()).position(|c| c.contains(pt)));
             if let Some(t) = target {
                 p.rect_stroke(cards[t], 12.0, Stroke::new(1.5, fade(accent_color(), a)), StrokeKind::Inside);

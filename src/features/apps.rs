@@ -1,5 +1,4 @@
-//! Installed programs, uninstall, leftover cleanup and startup entries. Everything here reads the registry and the
-//! file system locally; nothing touches the network.
+//! Installed programs, uninstall, leftover cleanup and startup entries.
 
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -35,7 +34,7 @@ impl Scope {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct App {
     pub name: String,
-    /// Lowercased name and publisher, for the search box.
+    /// Lowercased name and publisher.
     pub haystack: String,
     pub location: String,
     pub uninstall: String,
@@ -44,7 +43,6 @@ pub struct App {
     key_path: String,
 }
 
-/// Entries without a name or an uninstall command, hidden system components, updates and hotfixes are not programs.
 pub fn is_listed(name: &str, uninstall: &str, system_component: bool, parent: &str, release: &str) -> bool {
     !name.trim().is_empty()
         && !uninstall.trim().is_empty()
@@ -137,9 +135,7 @@ fn shell_open(target: &str, args: &str) -> bool {
     r.0 as isize > 32
 }
 
-/// Starts the program's own uninstaller. A per-user (HKCU) entry can be written by any process the user runs, so it is
-/// started through Explorer, unelevated: the elevated Camel must never run it with administrator rights. A
-/// machine-wide (HKLM) entry is admin-written and starts directly.
+/// Any process can write a per-user entry, so that uninstaller must never inherit Camel's administrator rights.
 pub fn uninstall(app: &App) -> bool {
     let (exe, args) = split_command(&app.uninstall);
     if app.scope == Scope::User { crate::platform::open_unelevated(exe.as_ref(), &args) } else { shell_open(&exe, &args) }
@@ -150,7 +146,6 @@ pub fn open_location(app: &App) -> bool {
     dir.is_dir() && crate::platform::open_unelevated(dir.as_os_str(), "")
 }
 
-/// True while the program's registry entry exists, so false once its uninstaller has finished.
 pub fn installed(app: &App) -> bool {
     app.scope.root().open_subkey(&app.key_path).is_ok()
 }
@@ -169,28 +164,25 @@ fn lower(p: &Path) -> PathBuf {
     PathBuf::from(p.to_string_lossy().to_lowercase())
 }
 
-/// A path on a drive letter with no `..`: only such a path can be judged by its text.
+/// A drive letter and no `..`: only such a path can be judged by its text.
 fn plain(p: &Path) -> bool {
     matches!(p.components().next(), Some(Component::Prefix(x)) if matches!(x.kind(), Prefix::Disk(_)))
         && p.has_root()
         && !p.components().any(|c| c == Component::ParentDir)
 }
 
-/// True when the path or a folder above it is a link or junction, so the text does not say where it really leads.
+/// Whether a link or junction hides where the path really leads.
 fn has_link(p: &Path) -> bool {
     p.ancestors().any(|a| std::fs::symlink_metadata(a).is_ok_and(|m| m.file_type().is_symlink()))
 }
 
-/// Inside the user's own AppData, where an elevated delete gives a less privileged process nothing it did not have.
-/// An AppData moved with a junction counts as outside: failing closed only means no clean-up is offered.
+/// An elevated delete here gives other processes nothing new. An AppData moved with a junction counts as outside.
 fn in_user_data(p: &Path) -> bool {
     let (path, roots) = (lower(p), ["APPDATA", "LOCALAPPDATA"]);
     plain(p) && !has_link(p) && roots.iter().filter_map(std::env::var_os).map(|r| lower(Path::new(&r))).any(|r| path != r && path.starts_with(r))
 }
 
-/// A folder deep enough to be one program's own: never a shared root, nothing under Windows, WindowsApps, or the
-/// user's own folders (Documents, Desktop, Downloads...). The registry `InstallLocation` is only a claim, and a
-/// per-user entry can be written by any process, so this is the line between "leftover" and "the user's files".
+/// The line between "leftover" and "the user's files": any process can write a per-user `InstallLocation`.
 fn safe_dir(p: &Path) -> bool {
     let env = |v: &str| std::env::var_os(v).map(|d| lower(Path::new(&d)));
     let roots = ["ProgramFiles", "ProgramFiles(x86)", "ProgramData", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
@@ -206,12 +198,10 @@ fn safe_dir(p: &Path) -> bool {
         && !user_folders.iter().any(|f| below(profile.as_ref().map(|d| d.join(f))))
 }
 
-/// Folders that may be left behind after the uninstaller finished: the install folder itself, and folders named exactly
-/// like the program directly under the usual data roots. Nothing is returned for registry keys.
+/// The install folder, and folders named exactly like the program directly under the usual data roots.
 pub fn leftovers(app: &App) -> Vec<PathBuf> {
     let mut names = vec![app.name.clone()];
     let mut found = Vec::new();
-    // a folder another still-installed program lives in (or under) is not a leftover
     let others: Vec<PathBuf> = list()
         .into_iter()
         .filter(|o| o.key_path != app.key_path)
@@ -235,15 +225,14 @@ pub fn leftovers(app: &App) -> Vec<PathBuf> {
             }
         }
     }
-    // any process can write a per-user entry, so it must not aim the elevated clean-up outside the user's AppData
+    // a per-user entry must not aim the elevated clean-up outside the user's AppData
     if app.scope == Scope::User {
         found.retain(|p| in_user_data(p));
     }
     found
 }
 
-/// Sends the folders to the Recycle Bin. When one cannot go there (too big, a removable drive), Windows asks before
-/// deleting it for good (`FOF_WANTNUKEWARNING`) instead of doing so silently.
+/// Windows asks (`FOF_WANTNUKEWARNING`) before deleting for good what does not fit the Recycle Bin.
 pub fn recycle(paths: &[PathBuf]) -> bool {
     let mut wide: Vec<u16> = Vec::new();
     // checked again here: a folder can be swapped for a junction between finding it and the click
@@ -264,8 +253,7 @@ pub fn recycle(paths: &[PathBuf]) -> bool {
     unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
 }
 
-/// Contents first, folders after, so a deletion queue never meets a non-empty folder. Links are queued themselves,
-/// never followed.
+/// Contents before folders, for the deletion queue. Links are queued themselves, never followed.
 fn post_order(p: &Path, out: &mut Vec<PathBuf>) {
     const CAP: usize = 5000;
     if out.len() >= CAP {
@@ -281,9 +269,7 @@ fn post_order(p: &Path, out: &mut Vec<PathBuf>) {
     out.push(p.to_path_buf());
 }
 
-/// For what cannot be removed now, such as a shell extension Explorer still has loaded: Windows deletes it at the
-/// next restart. Needs administrator rights. This deletes for good, it does not use the Recycle Bin. Only under Program
-/// Files: anywhere a less privileged process can write, it could swap in a junction before the restart.
+/// Only under Program Files: anywhere else another process could swap in a junction before the restart.
 pub fn delete_on_reboot(paths: &[PathBuf]) -> bool {
     use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
     let mut queue = Vec::new();
@@ -293,8 +279,7 @@ pub fn delete_on_reboot(paths: &[PathBuf]) -> bool {
     !queue.is_empty() && queue.iter().all(|p| unsafe { MoveFileExW(&HSTRING::from(p.as_os_str()), PCWSTR::null(), MOVEFILE_DELAY_UNTIL_REBOOT) }.is_ok())
 }
 
-/// What Camel remembers between runs: an uninstaller it started and is waiting on, and the leftovers found after one
-/// finished. Without this, closing Camel (or a failed Clean up) lost the list for good.
+/// Kept between runs, or closing Camel would lose the leftovers for good.
 #[derive(Serialize, Deserialize, Default)]
 pub struct Record {
     pub pending: Option<App>,
@@ -306,16 +291,14 @@ fn record_path() -> PathBuf {
     std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Camel").join("uninstall.json")
 }
 
-/// A saved leftover is only trusted if it is a folder directly under the user's AppData, with a non-generic name. The
-/// file is user-writable and Camel may run elevated, so a hand-edited path must not point Clean up at anything else.
+/// The file is user-writable, so a saved path must not point Clean up at anything but a folder under AppData.
 fn trusted_leftover(p: &Path) -> bool {
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let direct = ["APPDATA", "LOCALAPPDATA"].iter().filter_map(std::env::var_os).any(|r| p.parent() == Some(Path::new(&r)));
     direct && safe_name(&name) && p.is_dir() && in_user_data(p)
 }
 
-/// Nothing in the saved record is believed. A pending program still in the registry is taken from the registry; one
-/// that is gone is treated as per-user, which limits its leftovers to AppData.
+/// The record is user-writable: a pending program is taken from the registry, one that is gone counts as per-user.
 fn distrust(mut r: Record, installed: &[App]) -> Record {
     r.leftovers.retain(|p| trusted_leftover(p));
     r.pending = r.pending.map(|saved| {
@@ -342,8 +325,7 @@ pub fn save_record(r: &Record) {
     }
 }
 
-/// Where a startup item comes from. Each source keeps its on/off flag in its own StartupApproved key, in the same
-/// hive as the item itself: Task Manager writes the same places.
+/// Each source keeps its on/off flag in its own StartupApproved key, as Task Manager does.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Source {
     UserRun,
@@ -374,18 +356,17 @@ pub struct Startup {
     pub command: String,
     pub enabled: bool,
     source: Source,
-    /// Name the on/off flag is stored under: the Run value name, or the shortcut's file name.
+    /// The Run value name, or the shortcut's file name.
     key: String,
 }
 
 impl Startup {
-    /// Machine-wide items keep their flag in HKLM, which only an elevated Camel may write.
+    /// Their flag is in HKLM, which only an elevated Camel may write.
     pub fn machine_wide(&self) -> bool {
         self.source.scope() == Scope::Machine
     }
 }
 
-/// What Task Manager lists: Run keys (user, machine, 32-bit) and the two Startup folders, each with its on/off flag.
 pub fn startup_list() -> Vec<Startup> {
     let flag =
         |s: Source, key: &str| s.scope().root().open_subkey(s.approved()).ok().and_then(|k| k.get_raw_value(key).ok()).is_none_or(|v| is_enabled(&v.bytes));
@@ -413,7 +394,6 @@ pub fn startup_list() -> Vec<Startup> {
     out
 }
 
-/// Whether Camel may write machine-wide flags, that is, whether it runs elevated.
 pub fn can_write_machine() -> bool {
     Scope::Machine.root().open_subkey_with_flags(Source::MachineRun.approved(), KEY_SET_VALUE).is_ok()
 }
@@ -436,7 +416,7 @@ fn approval(on: bool) -> [u8; 12] {
     b
 }
 
-/// Writes the flag and reads it back: only a change Windows will actually honour counts as done.
+/// Reads the flag back: only a change Windows honours counts as done.
 pub fn set_startup(item: &Startup, on: bool) -> bool {
     let root = item.source.scope().root();
     let Ok((key, _)) = root.create_subkey_with_flags(item.source.approved(), KEY_SET_VALUE) else { return false };
@@ -487,7 +467,6 @@ mod tests {
         assert_eq!(format_size(250 * 1024), "250 MB");
         assert_eq!(format_size(3 * 1024 * 1024), "3.0 GB");
         assert_eq!(expand_env("100%"), "100%");
-        // set_var is unsafe in edition 2024, so use a variable every Windows session already has
         let sys = std::env::var("SystemRoot").unwrap();
         assert_eq!(expand_env("%SystemRoot%\\x"), format!("{sys}\\x"));
         assert_eq!(expand_env("%NO_SUCH_VAR_CAMEL%"), "%NO_SUCH_VAR_CAMEL%");

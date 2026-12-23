@@ -1,4 +1,4 @@
-//! Spotlight search: calculator, apps (Start Menu) and files (user folders).
+//! Spotlight search: calculator, apps and files.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -9,7 +9,7 @@ pub enum Kind {
     App,
     File,
     Web,
-    /// A system action, timer or similar; `Hit::action` says which.
+    /// `Hit::action` says which.
     Action,
 }
 
@@ -100,7 +100,7 @@ pub fn search(index: &Index, query: &str, awake: bool, pending: &[crate::reminde
     {
         hits.push(Hit { action: None, kind: Kind::Calc, title, detail, path: PathBuf::new() });
     }
-    // "clip" lists the last texts you copied, "clip invoice" the ones that contain the word
+    // "clip" lists the last texts, "clip invoice" those with the word
     let clip_rest = ["clipboard", "clip"].iter().find_map(|k| q.strip_prefix(k).filter(|r| r.is_empty() || r.starts_with(' '))).map(str::trim);
     if let Some(rest) = clip_rest {
         for text in clips.iter().filter(|t| rest.is_empty() || crate::clipboard::matches(t, rest)).take(5) {
@@ -144,7 +144,7 @@ pub fn search(index: &Index, query: &str, awake: bool, pending: &[crate::reminde
     hits
 }
 
-/// Last row of every search: open the text as a link if it is one, otherwise search the web for it.
+/// Opens the text when it is a link, otherwise searches the web for it.
 fn web_hit(q: &str) -> Hit {
     let direct = q.starts_with("http://") || q.starts_with("https://") || q.starts_with("www.");
     let (title, detail, url) = if direct {
@@ -168,8 +168,7 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-/// Opens a file, folder or link without Camel's administrator rights. On its own thread: the call into Explorer pumps
-/// window messages while it waits, which must not happen in the middle of drawing a frame.
+/// Without administrator rights, on its own thread: the call pumps window messages, which must not happen mid-frame.
 pub fn launch(path: &Path) {
     let target = path.as_os_str().to_owned();
     std::thread::spawn(move || crate::platform::open_unelevated(&target, ""));
@@ -179,7 +178,7 @@ fn fmt_num(v: f64) -> String {
     if v.fract() == 0.0 && v.abs() < 1e15 { format!("{v:.0}") } else { format!("{v:.8}").trim_end_matches('0').trim_end_matches('.').to_owned() }
 }
 
-/// Expression calculator. Needs an operator or parenthesis so "42" alone is not a result.
+/// Needs an operator or parenthesis, so "42" alone is not a result.
 pub fn calc(s: &str) -> Option<f64> {
     if !s.contains(['+', '-', '*', '/', '^', '(', '%']) {
         return None;

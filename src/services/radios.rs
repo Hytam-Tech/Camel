@@ -1,5 +1,4 @@
-//! Wi-Fi and Bluetooth on or off, through the Windows radio API. The calls are asynchronous and can take a moment, so a
-//! worker thread does them and the notch only reads the last known state.
+//! Wi-Fi and Bluetooth through the Windows radio API, on a worker thread because its calls take a moment.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -22,20 +21,19 @@ impl Kind {
     }
 }
 
-/// Last known state: None when the PC has no such radio or Windows refused access to it.
+/// None when the PC has no such radio or Windows refused access to it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
-    /// Connected Bluetooth devices that report a battery: (name, percent).
+    /// Of connected Bluetooth devices: (name, percent).
     pub batteries: Vec<(String, u8)>,
 }
 
 pub struct Radios {
     shared: Arc<Mutex<Snapshot>>,
-    /// A radio to switch, or `None` to only read the state now.
+    /// `None` only reads the state.
     tx: mpsc::Sender<Option<(Kind, bool)>>,
-    /// The worker only polls while the controls page is showing.
     watching: Arc<AtomicBool>,
 }
 
@@ -47,7 +45,7 @@ impl Radios {
         let (state, watch) = (shared.clone(), watching.clone());
         std::thread::spawn(move || {
             unsafe { RoInitialize(RO_INIT_MULTITHREADED).ok() };
-            // read once ahead of time, so the first look does not find "no such radio"
+            // so the first look does not find "no such radio"
             *state.lock().unwrap_or_else(PoisonError::into_inner) = read();
             loop {
                 match rx.recv_timeout(Duration::from_secs(2)) {
@@ -65,7 +63,7 @@ impl Radios {
         Self { shared, tx, watching }
     }
 
-    /// Call while the controls page is showing so the state stays fresh.
+    /// Call while the state is on screen, so it stays fresh.
     pub fn watch(&self) {
         if !self.watching.swap(true, Ordering::Relaxed) {
             let _ = self.tx.send(None);
@@ -82,7 +80,7 @@ impl Radios {
 
     pub fn set(&self, kind: Kind, on: bool) {
         let _ = self.tx.send(Some((kind, on)));
-        // show the new state at once; the worker corrects it if Windows disagrees
+        // shown at once; the worker corrects it if Windows disagrees
         let mut s = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
         match kind {
             Kind::WiFi => s.wifi = s.wifi.map(|_| on),
@@ -101,9 +99,7 @@ fn read() -> Snapshot {
     Snapshot { wifi: on(Kind::WiFi), bluetooth: on(Kind::Bluetooth), batteries: bluetooth_batteries() }
 }
 
-/// Windows keeps one battery level per Bluetooth device (`DEVPKEY` {104EA319-…} 2, written by the hands-free profile) on a
-/// child node of the device, so nodes are grouped by the device address in their instance id. It reports no left/right
-/// split or charging case: that is vendor data Windows does not expose.
+/// The level sits on a child node of the device, so nodes are grouped by the address in their instance id.
 fn bluetooth_batteries() -> Vec<(String, u8)> {
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         CM_GETIDLIST_FILTER_ENUMERATOR, CM_Get_DevNode_PropertyW, CM_Get_Device_ID_List_SizeW, CM_Get_Device_ID_ListW, CM_LOCATE_DEVNODE_NORMAL,
@@ -132,7 +128,7 @@ fn bluetooth_batteries() -> Vec<(String, u8)> {
             let (mut ty, mut size) = (DEVPROPTYPE::default(), out.len() as u32);
             (CM_Get_DevNode_PropertyW(dev, key, &mut ty, Some(out.as_mut_ptr()), &mut size, 0).0 == 0).then_some((ty, size as usize))
         };
-        // (address, name, connected, battery) per node; the main node has the name, a profile node has the battery
+        // (address, name, connected, battery) per node
         let (mut names, mut levels) = (Vec::<(String, String, bool)>::new(), Vec::<(String, u8)>::new());
         for id in buf.split(|c| *c == 0).filter(|s| !s.is_empty()) {
             let text = String::from_utf16_lossy(id);
@@ -176,7 +172,7 @@ fn set(kind: Kind, on: bool) -> Option<()> {
 mod tests {
     use super::*;
 
-    /// Reads the real radios; never switches one, which could cut a connection the test run depends on.
+    /// Never switches one: the test run may depend on the connection.
     #[test]
     fn reads_the_radios_without_touching_them() {
         unsafe { RoInitialize(RO_INIT_MULTITHREADED).ok() };

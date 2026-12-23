@@ -1,5 +1,4 @@
-//! What Spotlight can do besides search: system actions, a keep-awake switch, timers, quitting programs and unit
-//! conversion. Parsing is pure and tested; only `power`, `lock`, `sleep`, `kill` and `count_processes` touch the system.
+//! What Spotlight can do besides search: system actions, timers, quitting programs, unit conversion.
 
 use std::time::Duration;
 
@@ -13,35 +12,24 @@ pub enum Action {
     KeepAwake,
     /// Mute the speakers, or the microphone when true.
     Mute(bool),
-    /// Save a quick note.
     Note(String),
     OpenNotes,
-    /// Add a reminder or to-do.
     Remind(crate::reminders::Spec),
     /// Tick a reminder off by id.
     Done(u64),
-    /// Ask again about the last reminder in ten minutes.
     Snooze,
-    /// Switch the weather on the Clock page on or off.
     Weather,
-    /// Use this city for the weather instead of the Windows location.
     City(String),
-    /// Check for a newer version, or install the one that was found.
     Update,
-    /// Copy a report about the audio devices and apps, for a bug report.
     Diagnostics,
-    /// Copy the text in the picture on the clipboard (a screenshot, say), read by the OCR of Windows.
     Ocr,
-    /// Copy this text again, from a clipboard history row in Spotlight.
     CopyText(String),
-    /// Put a QR code for this text on the clipboard as a picture.
     Qr(String),
     Timer(Duration),
     Kill(String),
 }
 
 impl Action {
-    /// Things that lose unsaved work ask for a second Enter.
     pub fn needs_confirm(&self) -> bool {
         matches!(self, Action::Restart | Action::Shutdown | Action::SignOut | Action::Kill(_))
     }
@@ -65,7 +53,6 @@ pub fn format_duration(d: Duration) -> String {
     }
 }
 
-/// Programs that must not be closed from a search box, however the name is typed.
 const PROTECTED: [&str; 18] = [
     "system",
     "registry",
@@ -95,8 +82,7 @@ pub(crate) fn protected(name: &str) -> bool {
     PROTECTED.contains(&name)
 }
 
-/// Running programs whose name (without .exe, any case) is exactly `prefix`, never the protected ones. Exact, not a
-/// prefix: Camel runs elevated, and "kill se" must not reach SecurityHealthService or SearchHost.
+/// An exact name, not a prefix: Camel runs elevated, and "kill se" must not reach SecurityHealthService.
 fn matching_processes(prefix: &str) -> Vec<sysinfo::Pid> {
     use sysinfo::{ProcessesToUpdate, System};
     let prefix = clean_name(prefix);
@@ -119,7 +105,7 @@ pub fn count_processes(prefix: &str) -> usize {
     matching_processes(prefix.trim()).len()
 }
 
-/// Ends every matching program and returns how many it ended.
+/// Returns how many it ended.
 pub fn kill(prefix: &str) -> usize {
     use sysinfo::{ProcessesToUpdate, System};
     if prefix.trim().chars().count() < 2 {
@@ -151,7 +137,7 @@ pub fn sleep() {
     let _ = unsafe { windows::Win32::System::Power::SetSuspendState(false, false, false) };
 }
 
-/// Keywords that name a system action. Typing three letters or more of one is enough.
+/// Three letters or more of a keyword are enough.
 const KEYWORDS: [(&str, &[&str]); 12] = [
     ("lock", &["lock", "lock screen"]),
     ("sleep", &["sleep", "suspend"]),
@@ -171,7 +157,7 @@ fn keyword_match(q: &str) -> Option<&'static str> {
     KEYWORDS.iter().find(|(_, words)| words.iter().any(|w| *w == q || (q.len() >= 3 && w.starts_with(q)))).map(|(k, _)| *k)
 }
 
-/// Rows to offer for what has been typed. `awake` is the current keep-awake state, so the row can say "off".
+/// `awake` is the current keep-awake state, so the row can say "off".
 pub fn suggest(query: &str, awake: bool, pending: &[crate::reminders::Reminder]) -> Vec<Suggestion> {
     let q = query.trim().to_lowercase();
     let mut out = Vec::new();
@@ -302,7 +288,7 @@ fn fmt_num(v: f64) -> String {
     format!("{v:.5}").trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
-/// "5 km in miles", "100 f to c", "90 min to h": returns the result and the question it answers.
+/// The result and the question it answers, for "5 km in miles" or "100 f to c".
 pub fn convert(query: &str) -> Option<(String, String)> {
     let q = query.trim().to_lowercase();
     // "in" is both a separator and a unit (inches), so every split point is tried, not just the first
@@ -344,7 +330,6 @@ mod tests {
         assert_eq!(r("5km in mi").as_deref(), Some("3.10686 mi"));
         assert_eq!(r("12 in to cm").as_deref(), Some("30.48 cm"));
         assert_eq!(convert("5 km in miles").unwrap().1, "5 km =");
-        // different kinds of thing, unknown units, and plain text are not conversions
         assert!(convert("5 km in kg").is_none());
         assert!(convert("5 foo in bar").is_none());
         assert!(convert("5 km").is_none());
@@ -383,7 +368,6 @@ mod tests {
         assert_eq!(one("diagnostics"), Some(Action::Diagnostics));
         assert_eq!(one("note Buy  Milk "), Some(Action::Note("Buy  Milk".into())));
         assert_eq!(one("note "), Some(Action::OpenNotes), "no text yet: offer the notes file, not an empty note");
-        // two letters are too little, and unrelated words match nothing
         assert_eq!(one("sl"), None);
         assert_eq!(one("firefox"), None);
         assert_eq!(suggest("awake", true, &[])[0].title, "Let this PC sleep again");

@@ -1,18 +1,4 @@
-//! Plugins: small Rhai scripts that add things to the notch without changing Camel. A plugin is a folder under
-//! `%APPDATA%\Camel\plugins\<name>` with a `plugin.json` and a `main.rhai`.
-//!
-//! The script can only do what the functions below let it. It has no access to files, processes, the clipboard or the
-//! registry, it cannot import other scripts, and it runs under a limit on how much work one call may do. The one outside
-//! thing it can reach is the network, and only the hosts that `plugin.json` lists, over https.
-//!
-//! ```text
-//! plugin.json  {"name": "Sun", "description": "...", "hosts": ["api.example.com"], "interval": 60, "config": {"city": "Oslo"}}
-//! main.rhai    fn tick() { pill("hello"); rows([["Label", "value"]]); toast("Title", "Body"); }
-//! ```
-//!
-//! `tick()` runs when the plugin loads and then every `interval` seconds (at least 5). Functions the script can call:
-//! `http_get(url)`, `json(text)`, `now()`, `pill(text)`, `rows([[label, value], ...])`, `toast(title, body)`,
-//! `store_get(key)` and `store_set(key, value)`. `config` holds the `config` object of `plugin.json`.
+//! Plugins: Rhai scripts in `%APPDATA%\Camel\plugins\<name>`, boxed in to the functions below and their listed https hosts.
 
 use rhai::{AST, Array, Dynamic, Engine, EvalAltResult, Map, Scope};
 use serde::Deserialize;
@@ -25,9 +11,9 @@ use std::time::{Duration, Instant};
 const MAX_SCRIPT: u64 = 64 * 1024;
 const MAX_BODY: u64 = 1024 * 1024;
 const MIN_INTERVAL: u64 = 5;
-/// The most work one call of the script may do, counted in operations of the interpreter.
+/// Interpreter operations per call.
 const MAX_OPS: u64 = 1_000_000;
-/// At most one toast per plugin in this many seconds, so a loop in a script cannot flood the screen.
+/// Per plugin, so a loop in a script cannot flood the screen.
 const TOAST_GAP: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -35,9 +21,9 @@ const TOAST_GAP: Duration = Duration::from_secs(5);
 pub struct Manifest {
     pub name: String,
     pub description: String,
-    /// The hosts `http_get` may reach, exactly as written in the address ("api.example.com").
+    /// The hosts `http_get` may reach, exactly as written ("api.example.com").
     pub hosts: Vec<String>,
-    /// Seconds between two runs of `tick()`.
+    /// Seconds between runs of `tick()`.
     pub interval: u64,
     pub config: serde_json::Value,
 }
@@ -48,7 +34,7 @@ impl Default for Manifest {
     }
 }
 
-/// What a plugin shows. Written by the script's thread and read by the UI.
+/// Written by the script's thread, read by the UI.
 #[derive(Default, Clone, Debug)]
 pub struct View {
     pub name: String,
@@ -56,7 +42,6 @@ pub struct View {
     pub hosts: Vec<String>,
     pub rows: Vec<(String, String)>,
     pub pill: String,
-    /// What went wrong the last time the script ran, if it did.
     pub error: Option<String>,
 }
 
@@ -72,8 +57,7 @@ fn lock(s: &State) -> std::sync::MutexGuard<'_, Shared> {
     s.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether `url` may be fetched: https, and a host that is on the list. A user name in the address ("a@b") is refused,
-/// because it changes which host the address really goes to.
+/// A user name in the address ("a@b") is refused: it changes which host the address really goes to.
 pub fn host_allowed(url: &str, hosts: &[String]) -> Result<(), String> {
     let rest = url.strip_prefix("https://").ok_or("Only https addresses are allowed")?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -84,7 +68,7 @@ pub fn host_allowed(url: &str, hosts: &[String]) -> Result<(), String> {
     if hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) { Ok(()) } else { Err(format!("{host} is not in the hosts of this plugin")) }
 }
 
-/// Where a redirect to `location` leads from `current`: an absolute https address, or a path on the same host.
+/// An absolute https address, or a path on the same host.
 fn next_url(current: &str, location: &str) -> Option<String> {
     if location.starts_with("https://") {
         return Some(location.to_owned());
@@ -94,8 +78,7 @@ fn next_url(current: &str, location: &str) -> Option<String> {
     Some(format!("https://{authority}/{path}"))
 }
 
-/// A page as text. Redirects are followed by hand and every address on the way is checked against `hosts`, or a listed host
-/// could send the script to any other address, a device on the local network for one.
+/// Every redirect is checked against `hosts`, or a listed host could send the script into the local network.
 fn fetch(url: &str, hosts: &[String]) -> Result<String, String> {
     let agent: ureq::Agent =
         ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).max_redirects(0).max_redirects_will_error(false).build().into();
@@ -117,7 +100,6 @@ fn to_text(d: &Dynamic) -> String {
     d.clone().into_string().unwrap_or_else(|_| d.to_string())
 }
 
-/// One plugin's interpreter, ready to run `tick()`.
 struct Runner {
     engine: Engine,
     ast: AST,
@@ -224,7 +206,6 @@ impl Runner {
     }
 }
 
-/// The manifest and script of a plugin folder.
 fn read_plugin(dir: &Path) -> Result<(Manifest, String), String> {
     let text = std::fs::read_to_string(dir.join("plugin.json")).map_err(|e| format!("plugin.json: {e}"))?;
     let mut manifest: Manifest = serde_json::from_str(&text).map_err(|e| format!("plugin.json: {e}"))?;
@@ -249,7 +230,7 @@ pub struct Service {
 }
 
 impl Service {
-    /// Loads every plugin folder and starts one thread for each. A folder that cannot be loaded still shows up, with the reason.
+    /// One thread for each. A folder that cannot be loaded still shows up, with the reason.
     pub fn spawn(enabled: bool) -> Self {
         let flag = Arc::new(AtomicBool::new(enabled));
         let mut plugins = Vec::new();
@@ -304,7 +285,6 @@ impl Service {
         self.plugins.iter().map(|p| lock(p).view.clone()).collect()
     }
 
-    /// The first text a plugin wants in the closed notch.
     pub fn pill(&self) -> Option<String> {
         if !self.enabled.load(Ordering::Relaxed) {
             return None;
@@ -312,7 +292,7 @@ impl Service {
         self.plugins.iter().map(|p| lock(p).view.pill.clone()).find(|t| !t.trim().is_empty())
     }
 
-    /// The (title, body) of the toasts the plugins asked for since the last call.
+    /// (title, body) since the last call.
     pub fn take_toasts(&self) -> Vec<(String, String)> {
         self.plugins.iter().flat_map(|p| std::mem::take(&mut lock(p).toasts)).collect()
     }
@@ -356,7 +336,6 @@ mod tests {
         for bad in ["//evil.com/x", "http://evil.com/", "relative/path", "file:///c:/x", ""] {
             assert_eq!(next_url("https://a.com/x", bad), None, "{bad}");
         }
-        // the address a redirect leads to is checked again against the hosts
         let hosts = vec!["a.com".to_owned()];
         assert!(host_allowed(&next_url("https://a.com/x", "https://192.168.0.1/admin").unwrap(), &hosts).is_err());
         assert!(host_allowed(&next_url("https://a.com/x", "/ok").unwrap(), &hosts).is_ok());
@@ -443,7 +422,7 @@ mod tests {
 mod example_tests {
     use super::*;
 
-    /// Runs the prayer-times example against the real aladhan.com, so it needs the network: `cargo test -- --ignored`.
+    /// Needs the network: `cargo test -- --ignored`.
     #[test]
     #[ignore = "needs the network"]
     fn the_prayer_times_example_works_against_the_real_service() {
@@ -464,7 +443,7 @@ mod example_tests {
 mod calendar_example_tests {
     use super::*;
 
-    /// Runs the calendar example on a calendar made for the occasion (the page fetch is swapped for the text).
+    /// The page fetch is swapped for a calendar made here.
     #[test]
     fn the_calendar_example_shows_the_next_event_and_tells_before_it_starts() {
         use chrono::{Duration as D, Local};
@@ -478,7 +457,7 @@ mod calendar_example_tests {
             at(26 * 60),
             at(27 * 60)
         );
-        // a Rhai string cannot hold a real line break, so the breaks are written as \n
+        // a Rhai string cannot hold a real line break
         let script = script.replace("http_get(config.url)", &format!("\"{}\"", ics.replace('\n', "\\n")));
         assert!(script.contains("Standup"), "the fetch was swapped");
         let state: State = Arc::default();

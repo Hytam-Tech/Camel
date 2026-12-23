@@ -1,6 +1,4 @@
-//! Synced lyrics from lrclib.net. Players report messy names (a YouTube title is "Artist - Song (Official Video)", its
-//! artist the channel, "Artist - Topic" or "ArtistVEVO"), so the names are cleaned and several guesses are tried: an
-//! exact lookup first, then a search whose results are checked against the title and the length of the track.
+//! Synced lyrics from lrclib.net. Players report messy names, so cleaned guesses are tried and results checked.
 
 use serde::Deserialize;
 use std::time::Duration;
@@ -28,20 +26,19 @@ const NOISE: [&str; 17] = [
     "topic",
 ];
 
-/// How far a result's length may differ from the playing track and still count as the same recording. Wide on purpose: a
-/// music video with an intro is longer than the audio the lyrics were timed for, and the lyrics view can shift them.
+/// Wide on purpose: a music video with an intro is longer than the audio the lyrics were timed for.
 const DURATION_SLACK: f64 = 20.0;
 
 fn words(s: &str) -> impl Iterator<Item = String> + '_ {
     s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase)
 }
 
-/// Lowercase letters and digits only, for comparing two names.
+/// Lowercase letters and digits only, for comparing names.
 fn key(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-/// Removes "(...)" and "[...]" groups that only say what kind of upload it is, such as "(Official Video)".
+/// Groups that only say what kind of upload it is, such as "(Official Video)".
 fn strip_noise_groups(s: &str) -> String {
     let (mut out, mut group, mut close) = (String::new(), String::new(), None);
     for c in s.chars() {
@@ -68,7 +65,7 @@ fn strip_noise_groups(s: &str) -> String {
     out
 }
 
-/// Cuts at the first " feat. ", " ft. " or " featuring " (also inside an open bracket) and at " | ".
+/// Cuts at " feat. ", " ft. ", " featuring " and " | ".
 fn strip_trailers(s: &str) -> String {
     let lower = s.to_lowercase();
     let cut = [" feat.", " feat ", " ft.", " ft ", " featuring ", "(feat", "(ft", "[feat", "[ft", " | "]
@@ -83,7 +80,7 @@ pub fn clean_title(title: &str) -> String {
     strip_trailers(&strip_noise_groups(title)).trim().to_owned()
 }
 
-/// The first artist, without the suffixes YouTube channels carry.
+/// Without the suffixes YouTube channels carry.
 pub fn clean_artist(artist: &str) -> String {
     let mut a = artist.trim().to_owned();
     for suffix in [" - Topic", "VEVO", "Vevo", " Official", " Music", " Records"] {
@@ -96,7 +93,7 @@ pub fn clean_artist(artist: &str) -> String {
     a[..cut].trim().to_owned()
 }
 
-/// Name pairs worth asking about, best guess first: what the player says, then "Artist - Song" read out of the title.
+/// Best guess first: what the player says, then "Artist - Song" read out of the title.
 pub fn guesses(artist: &str, title: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut add = |a: String, t: String| {
@@ -127,8 +124,7 @@ struct Entry {
     synced: Option<String>,
 }
 
-/// The best entry for `title` and `dur` (0 when unknown): it has synced lyrics, a matching title and a length within a
-/// few seconds, the closest one wins.
+/// `dur` is 0 when unknown; the closest length wins.
 fn best(entries: Vec<Entry>, title: &str, dur: f64) -> Option<String> {
     let wanted = key(title);
     entries
@@ -152,7 +148,7 @@ fn user_agent() -> String {
     format!("Camel/{} (https://github.com/Hytam-Tech/Camel)", crate::update::VERSION)
 }
 
-/// Ok(None) when the server answered and has nothing; Err when it could not be reached, so the caller may retry.
+/// Ok(None) when the server has nothing; Err when it could not be reached, so the caller may retry.
 fn get<T: for<'de> Deserialize<'de>>(agent: &ureq::Agent, path: &str, query: &[(&str, String)]) -> Result<Option<T>, ()> {
     let mut req = agent.get(format!("https://lrclib.net/api/{path}")).header("User-Agent", user_agent());
     for (k, v) in query {
@@ -165,7 +161,7 @@ fn get<T: for<'de> Deserialize<'de>>(agent: &ureq::Agent, path: &str, query: &[(
     }
 }
 
-/// Looks the track up under every guess. `dur` is 0 when the player reports no timeline.
+/// `dur` is 0 when the player reports no timeline.
 pub fn fetch(artist: &str, title: &str, dur: f64) -> Result<Option<Lyrics>, ()> {
     let agent = agent();
     let guesses = guesses(artist, title);
@@ -198,7 +194,7 @@ pub fn fetch(artist: &str, title: &str, dur: f64) -> Result<Option<Lyrics>, ()> 
     Ok(None)
 }
 
-/// "[01:23.45] text" lines, possibly with several timestamps per line.
+/// "[01:23.45] text" lines, possibly with several timestamps each.
 pub fn parse_lrc(src: &str) -> Option<Lyrics> {
     let mut out = Lyrics::new();
     for line in src.lines() {
@@ -272,18 +268,14 @@ mod tests {
         let pick = |entries: Vec<Entry>, dur: f64| best(entries, "Blinding Lights", dur);
         let r = pick(vec![entry("Blinding Lights", 263.0, Some("[00:09.00] far")), entry("Blinding Lights", 201.0, Some("[00:01.00] near"))], 200.0);
         assert_eq!(r.as_deref(), Some("[00:01.00] near"));
-        // a different song, a very different length, or no synced lyrics never count
         assert!(pick(vec![entry("Save Your Tears", 200.0, lrc)], 200.0).is_none());
         assert!(pick(vec![entry("Blinding Lights", 263.0, lrc)], 200.0).is_none());
         assert!(pick(vec![entry("Blinding Lights", 200.0, None), entry("Blinding Lights", 200.0, Some("  "))], 200.0).is_none());
-        // an upload title with noise still matches
         assert!(pick(vec![entry("Blinding Lights (Official Video)", 200.0, lrc)], 200.0).is_some());
-        // without a known length any length is fine
         assert!(pick(vec![entry("Blinding Lights", 263.0, lrc)], 0.0).is_some());
     }
 
-    /// Asks the real server with the kind of names YouTube, YouTube Music and Spotify report.
-    /// Run it by hand: `cargo test --bin camel finds_lyrics_online -- --ignored --nocapture`
+    /// Online: `cargo test --bin camel finds_lyrics_online -- --ignored --nocapture`
     #[test]
     #[ignore = "needs the network"]
     fn finds_lyrics_online() {

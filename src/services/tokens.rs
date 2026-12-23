@@ -1,27 +1,73 @@
-//! How many tokens Claude Code used today, added up from the `usage` that every assistant message carries in its transcript
-//! (`~/.claude/projects/*/*.jsonl`). Only what each file gained since the last look is read. Nothing leaves the PC.
-//!
-//! "Input" is the text that was not served from the prompt cache (new input plus cache writes); the many tokens re-read
-//! from the cache are not counted, or the figure would be dominated by them. Sub-agent transcripts are not included.
+//! Tokens Claude Code used today, from its transcripts. Cache reads are not counted: they would dominate the figure.
 
 use chrono::{DateTime, Local, NaiveDate};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+/// A longer line holds an image or a whole file, and must not fill the memory.
+const MAX_LINE: u64 = 8 * 1024 * 1024;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Tokens {
     pub input: u64,
     pub output: u64,
 }
 
-/// One assistant message: the day it was written and what it used. The same message is written again as it streams in,
-/// each time with a larger count, so the biggest one wins.
+impl Tokens {
+    pub fn total(self) -> u64 {
+        self.input.saturating_add(self.output)
+    }
+
+    pub fn add(&mut self, t: Tokens) {
+        self.input = self.input.saturating_add(t.input);
+        self.output = self.output.saturating_add(t.output);
+    }
+}
+
+/// Returns where the last whole line ended; one still being written is left for next time.
+pub(crate) fn each_line(path: &Path, offset: u64, f: impl FnMut(&str)) -> std::io::Result<u64> {
+    let mut file = std::fs::File::open(path)?;
+    file.seek(SeekFrom::Start(offset))?;
+    lines_from(file, offset, f)
+}
+
+fn lines_from(file: impl Read, offset: u64, mut f: impl FnMut(&str)) -> std::io::Result<u64> {
+    let mut reader = BufReader::with_capacity(256 * 1024, file);
+    let (mut buf, mut at, mut done, mut too_long) = (Vec::new(), offset, offset, false);
+    loop {
+        buf.clear();
+        let n = reader.by_ref().take(MAX_LINE).read_until(b'\n', &mut buf)? as u64;
+        at += n;
+        if buf.last() != Some(&b'\n') {
+            // the end of the file: the rest of this line may be written any moment
+            if n < MAX_LINE {
+                return Ok(done);
+            }
+            too_long = true;
+            continue;
+        }
+        if !too_long {
+            f(&String::from_utf8_lossy(&buf));
+        }
+        (too_long, done) = (false, at);
+    }
+}
+
+/// A message is written again as it streams in, so the biggest count wins.
 type Message = (NaiveDate, Tokens);
 
-fn parse_usage(line: &str) -> Option<(String, Message)> {
+pub(crate) struct Usage {
+    pub id: String,
+    pub day: NaiveDate,
+    pub model: Option<String>,
+    pub tokens: Tokens,
+}
+
+pub(crate) fn parse_usage(line: &str) -> Option<Usage> {
     if !line.contains("\"usage\"") {
         return None;
     }
@@ -32,42 +78,38 @@ fn parse_usage(line: &str) -> Option<(String, Message)> {
     let id = v.pointer("/message/id")?.as_str()?.to_owned();
     let day = DateTime::parse_from_rfc3339(v.get("timestamp")?.as_str()?).ok()?.with_timezone(&Local).date_naive();
     let n = |key: &str| v.pointer(&format!("/message/usage/{key}")).and_then(Value::as_u64).unwrap_or(0);
-    let input = n("input_tokens") + n("cache_creation_input_tokens");
-    Some((id, (day, Tokens { input, output: n("output_tokens") })))
+    let input = n("input_tokens").saturating_add(n("cache_creation_input_tokens"));
+    let model = v.pointer("/message/model").and_then(Value::as_str).map(str::to_owned);
+    Some(Usage { id, day, model, tokens: Tokens { input, output: n("output_tokens") } })
 }
 
 #[derive(Default)]
 struct File {
-    /// Bytes already read; always the end of a whole line.
+    /// Always the end of a whole line.
     offset: u64,
     messages: HashMap<String, Message>,
 }
 
 impl File {
-    /// Reads what was added since last time. A file that got shorter was rewritten, so it starts again.
+    /// A file that got shorter was rewritten, so it starts again.
     fn read_new(&mut self, path: &Path) {
-        let Ok(mut f) = std::fs::File::open(path) else { return };
-        let len = f.metadata().map_or(0, |m| m.len());
+        let Ok(len) = std::fs::metadata(path).map(|m| m.len()) else { return };
         if len < self.offset {
             *self = File::default();
         }
-        if len == self.offset || f.seek(SeekFrom::Start(self.offset)).is_err() {
+        if len == self.offset {
             return;
         }
-        let mut bytes = Vec::new();
-        if f.take(len - self.offset).read_to_end(&mut bytes).is_err() {
-            return;
-        }
-        // a line still being written has no newline yet: leave it for next time
-        let Some(end) = bytes.iter().rposition(|b| *b == b'\n') else { return };
-        for line in String::from_utf8_lossy(&bytes[..end]).lines() {
-            if let Some((id, (day, t))) = parse_usage(line) {
-                let entry = self.messages.entry(id).or_insert((day, t));
+        let messages = &mut self.messages;
+        let read = each_line(path, self.offset, |line| {
+            if let Some(Usage { id, day, tokens: t, .. }) = parse_usage(line) {
+                let entry = messages.entry(id).or_insert((day, t));
                 entry.1.input = entry.1.input.max(t.input);
                 entry.1.output = entry.1.output.max(t.output);
             }
-        }
-        self.offset += end as u64 + 1;
+        });
+        // tried again next time
+        self.offset = read.unwrap_or(self.offset);
     }
 
     fn on(&self, day: NaiveDate) -> Tokens {
@@ -84,7 +126,7 @@ pub struct Counter {
 }
 
 impl Counter {
-    /// The total for `day` over the transcripts under `root` that changed in the last 36 hours.
+    /// Only transcripts that changed in the last 36 hours are read.
     pub fn today(&mut self, root: &Path, day: NaiveDate) -> Tokens {
         let recent = SystemTime::now() - Duration::from_secs(36 * 3600);
         let mut paths = Vec::new();
@@ -129,7 +171,7 @@ mod tests {
 
     #[test]
     fn input_counts_new_text_and_cache_writes_but_not_cache_reads() {
-        let (id, (_, t)) = parse_usage(&line("m1", "2026-11-24T05:00:00.000Z", 10, 200, 30)).unwrap();
+        let Usage { id, tokens: t, .. } = parse_usage(&line("m1", "2026-11-24T05:00:00.000Z", 10, 200, 30)).unwrap();
         assert_eq!((id.as_str(), t), ("m1", Tokens { input: 210, output: 30 }));
         assert!(parse_usage(r#"{"type":"user","usage":1}"#).is_none());
         assert!(parse_usage("not json with \"usage\"").is_none());
@@ -148,11 +190,38 @@ mod tests {
         let mut counter = Counter::default();
         let today = Local::now().date_naive();
         assert_eq!(counter.today(&dir, today), Tokens { input: 5 + 101, output: 40 + 7 });
-        // more arrives later: only the new part is read, and the unfinished line is not lost
+        // only the new part is read, and the unfinished line is not lost
         let mut more = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
         std::io::Write::write_all(&mut more, format!("amp\":\"{ts}\"}}\n{}\n", line("d", &ts, 2, 0, 3)).as_bytes()).unwrap();
         assert_eq!(counter.today(&dir, today), Tokens { input: 5 + 101 + 2, output: 40 + 7 + 3 });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_line_that_is_too_long_is_skipped_and_an_unfinished_one_waits() {
+        let file = std::env::temp_dir().join(format!("camel-lines-{}", std::process::id()));
+        std::fs::write(&file, format!("a\n{}\nb\nhalf", "x".repeat(MAX_LINE as usize + 5))).unwrap();
+        let mut lines = Vec::new();
+        let end = each_line(&file, 0, |l| lines.push(l.trim_end().to_owned())).unwrap();
+        assert_eq!(lines, ["a", "b"]);
+        assert_eq!(end, std::fs::metadata(&file).unwrap().len() - 4);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_line_finished_while_it_is_read_is_not_taken_for_a_long_one() {
+        /// Each read gives the next part; an empty one is the end of the file at that moment.
+        struct Growing(Vec<&'static [u8]>);
+        impl Read for Growing {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let part = if self.0.is_empty() { &b""[..] } else { self.0.remove(0) };
+                buf[..part.len()].copy_from_slice(part);
+                Ok(part.len())
+            }
+        }
+        let mut lines = Vec::new();
+        let end = lines_from(Growing(vec![b"a\nhal", b"", b"f\n"]), 10, |l| lines.push(l.to_owned())).unwrap();
+        assert_eq!((lines.as_slice(), end), (["a\n".to_owned()].as_slice(), 12), "the half line is left for next time");
     }
 
     #[test]

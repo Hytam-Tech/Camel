@@ -1,5 +1,4 @@
-//! The real Windows shell icon for a file (its .exe/.lnk/.url/.ico art), as RGBA for a Spotlight row.
-//! Local only: it asks the shell for the file's icon and copies the pixels out.
+//! Windows shell icons as RGBA.
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -11,7 +10,7 @@ use windows::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetF
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 use windows::core::{HSTRING, PCWSTR};
 
-/// `(width, height, rgba)` of the file's icon, or `None` when the shell has no icon for it.
+/// `(width, height, rgba)`; `None` when the shell has no icon for it.
 pub fn icon_rgba(path: &Path) -> Option<([usize; 2], Vec<u8>)> {
     unsafe {
         let wide = HSTRING::from(path.as_os_str());
@@ -27,23 +26,20 @@ pub fn icon_rgba(path: &Path) -> Option<([usize; 2], Vec<u8>)> {
     }
 }
 
-/// An icon that belongs to another program, such as a tray icon. The handle is not trusted and stays the owner's: a bad
-/// one is `None`.
+/// For another program's icon: the handle is not trusted and stays the owner's.
 pub fn shared_icon_rgba(icon: HICON) -> Option<([usize; 2], Vec<u8>)> {
-    // SAFETY: Windows checks the handle and fails on a bad one; the bitmaps read from it are copies made for this call.
+    // SAFETY: Windows fails on a bad handle, and the bitmaps read from it are copies.
     unsafe { hicon_rgba(icon) }
 }
 
-/// The shell's picture of `name` (a file path, or `shell:AppsFolder\<app id>` for a packaged app) at `px` pixels,
-/// as straight RGBA. Larger than `icon_rgba`'s 32 px, so the dock stays sharp at high DPI, and it is the only way to
-/// get a Store app's own icon rather than ApplicationFrameHost's.
+/// `name` is a file path or `shell:AppsFolder\<app id>`; the only way to get a Store app's own icon.
 pub fn image_rgba(name: &str, px: i32) -> Option<([usize; 2], Vec<u8>)> {
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::HBITMAP;
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
     use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY};
     unsafe {
-        // the worker thread is new; a second call on a thread that has COM is harmless
+        // harmless on a thread that has COM already
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(name), None).ok()?;
         let bitmap: HBITMAP = factory.GetImage(SIZE { cx: px, cy: px }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK).ok()?;
@@ -62,7 +58,27 @@ pub fn image_rgba(name: &str, px: i32) -> Option<([usize; 2], Vec<u8>)> {
     }
 }
 
-/// The shell hands out premultiplied pixels; the renderer takes straight ones, or soft edges come out dark.
+/// "Visual Studio Code" rather than "Code". `name` is as for `image_rgba`.
+pub fn display_name(name: &str) -> Option<String> {
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
+    // System.FileDescription
+    const DESCRIPTION: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x0cef7d53_fa64_11d1_a203_0000f81fedee), pid: 3 };
+    // SAFETY: the strings the shell returns are copied and then freed once.
+    let text = unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let item: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(name), None).ok()?;
+        let raw = if name.starts_with("shell:") { item.GetDisplayName(SIGDN_NORMALDISPLAY) } else { item.GetString(&DESCRIPTION) }.ok()?;
+        let text = raw.to_string();
+        CoTaskMemFree(Some(raw.0.cast()));
+        text.ok()?
+    };
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then_some(text)
+}
+
+/// The shell's pixels are premultiplied; the renderer takes straight ones, or soft edges come out dark.
 fn unpremultiply(p: &mut [u8; 4]) {
     let a = u32::from(p[3]);
     if a != 0 && a != 255 {
@@ -72,8 +88,7 @@ fn unpremultiply(p: &mut [u8; 4]) {
     }
 }
 
-/// Copies an HICON's colour bitmap into RGBA. When the icon carries no alpha channel (older, mask-based icons),
-/// its 1-bpp AND mask decides which pixels are transparent.
+/// Older icons have no alpha channel: their 1-bpp AND mask says which pixels are transparent.
 unsafe fn hicon_rgba(hicon: HICON) -> Option<([usize; 2], Vec<u8>)> {
     unsafe {
         let mut ii = ICONINFO::default();
@@ -81,8 +96,8 @@ unsafe fn hicon_rgba(hicon: HICON) -> Option<([usize; 2], Vec<u8>)> {
         let mut bm = BITMAP::default();
         GetObjectW(HGDIOBJ(ii.hbmColor.0), size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void));
         let (w, h) = (bm.bmWidth.max(0) as usize, bm.bmHeight.max(0) as usize);
-        // no icon is larger than this; a bitmap that says so would only ask for a huge buffer
-        let (w, h) = if w.max(h) > 1024 { (0, 0) } else { (w, h) };
+        // a bitmap that claims more would only ask for a huge buffer
+        let (w, h) = if w.max(h) > 256 { (0, 0) } else { (w, h) };
         let dc = GetDC(None);
         let mut color = read_32bpp(dc, ii.hbmColor, w, h);
         let has_alpha = color.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
@@ -96,13 +111,13 @@ unsafe fn hicon_rgba(hicon: HICON) -> Option<([usize; 2], Vec<u8>)> {
         let _ = DeleteObject(HGDIOBJ(ii.hbmColor.0));
         let _ = DeleteObject(HGDIOBJ(ii.hbmMask.0));
         for px in color.as_chunks_mut::<4>().0.iter_mut() {
-            px.swap(0, 2); // GetDIBits gives BGRA; egui wants RGBA
+            px.swap(0, 2); // BGRA to RGBA
         }
         (w > 0 && h > 0).then_some(([w, h], color))
     }
 }
 
-/// Reads a GDI bitmap into a top-down 32-bpp BGRA buffer, zero-filled on failure.
+/// Top-down 32-bpp BGRA, zero-filled on failure.
 unsafe fn read_32bpp(dc: windows::Win32::Graphics::Gdi::HDC, hbm: windows::Win32::Graphics::Gdi::HBITMAP, w: usize, h: usize) -> Vec<u8> {
     unsafe {
         let mut bi = BITMAPINFO {
@@ -125,6 +140,31 @@ unsafe fn read_32bpp(dc: windows::Win32::Graphics::Gdi::HDC, hbm: windows::Win32
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_icon_larger_than_any_real_one_is_refused() {
+        use super::*;
+        use windows::Win32::Graphics::Gdi::CreateBitmap;
+        use windows::Win32::UI::WindowsAndMessaging::CreateIconIndirect;
+        let size_of_icon = |side: i32| {
+            // SAFETY: the bitmaps and the icon are made here and freed once.
+            unsafe {
+                let (color, mask) = (CreateBitmap(side, side, 1, 32, None), CreateBitmap(side, side, 1, 1, None));
+                let icon = CreateIconIndirect(&ICONINFO { fIcon: true.into(), hbmColor: color, hbmMask: mask, ..Default::default() }).unwrap();
+                let read = shared_icon_rgba(icon);
+                let _ = (DestroyIcon(icon), DeleteObject(color.into()), DeleteObject(mask.into()));
+                read.map(|(size, _)| size)
+            }
+        };
+        assert_eq!((size_of_icon(256), size_of_icon(257)), (Some([256, 256]), None));
+    }
+
+    #[test]
+    fn a_program_is_called_what_it_calls_itself() {
+        let cmd = std::env::var("SystemRoot").unwrap() + r"\System32\cmd.exe";
+        assert!(super::display_name(&cmd).is_some_and(|n| n.contains(' ')), "the description, not the file name");
+        assert_eq!(super::display_name(r"C:\no\such.exe"), None);
+    }
+
     #[test]
     fn premultiplied_pixels_are_made_straight() {
         let mut p = [64, 32, 0, 128];

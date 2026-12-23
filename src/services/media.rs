@@ -1,4 +1,4 @@
-//! Now-playing via Windows SMTC. Worker thread polls twice a second and executes commands.
+//! Now-playing via Windows SMTC, polled twice a second on a worker thread.
 
 use crate::lyrics::{self, Lyrics};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,20 +26,18 @@ pub struct State {
     /// seconds; dur == 0 means the player reports no timeline
     pub pos: f64,
     pub dur: f64,
-    /// How many players Windows lists, and the name of the one shown.
     pub players: usize,
     pub source: String,
-    /// The icon of the app that is playing.
     pub logo: Option<Arc<Art>>,
-    /// When `pos` was read; the worker only polls twice a second.
+    /// When `pos` was read.
     pub at: Option<Instant>,
     pub lyrics: Option<Arc<Lyrics>>,
-    /// When this track started to play, for the art that arrives late.
+    /// For the art that arrives late.
     pub since: Option<Instant>,
 }
 
 impl State {
-    /// Where the track is now: the last reading plus the time since, while it plays.
+    /// The last reading plus the time since, while it plays.
     pub fn position(&self) -> f64 {
         match (self.playing, self.at) {
             (true, Some(at)) if self.dur > 0.0 => (self.pos + at.elapsed().as_secs_f64()).min(self.dur),
@@ -48,7 +46,6 @@ impl State {
         }
     }
 
-    /// Names the track for things remembered per track, such as a lyric shift.
     pub fn track_key(&self) -> String {
         format!(
             "{}
@@ -57,8 +54,7 @@ impl State {
         )
     }
 
-    /// The lyric line to show now, if the track plays and its lyrics are loaded. `shift` is how far the lyrics run ahead of
-    /// the player; a line switches a quarter second early so it is read in time. None before the first line and on empty lines.
+    /// `shift` is how far the lyrics run ahead; a line switches a quarter second early so it is read in time.
     pub fn lyric_line(&self, shift: f64) -> Option<&str> {
         let lines = self.lyrics.as_deref()?;
         if !self.playing {
@@ -81,7 +77,6 @@ pub enum Cmd {
     Toggle,
     Next,
     Seek(f64),
-    /// Show the next player when several are open.
     NextPlayer,
 }
 
@@ -113,7 +108,6 @@ pub fn spawn(lyrics_enabled: bool) -> Handle {
         let mut preferred = None;
         let mut logo = Default::default();
         loop {
-            // A command wakes the worker at once; otherwise poll twice a second.
             let mut cmds = Vec::new();
             match rx.recv_timeout(Duration::from_millis(500)) {
                 Ok(c) => {
@@ -123,7 +117,7 @@ pub fn spawn(lyrics_enabled: bool) -> Handle {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            // errors (no session, manager gone) just mean "nothing playing"; drop the manager and retry
+            // errors just mean "nothing playing"; drop the manager and retry
             if tick(&mut mgr, &shared, cmds, &worker_lyr, &mut preferred, &mut logo).is_err() {
                 mgr = None;
             }
@@ -159,7 +153,7 @@ fn tick(
             Cmd::NextPlayer => false,
             Cmd::Seek(secs) => {
                 seek_to = Some(secs);
-                // a player without a timeline may refuse; the estimate below still follows the request
+                // a player without a timeline may refuse; the estimate still follows
                 session.TryChangePlaybackPositionAsync((secs * 1e7) as i64).ok().and_then(|a| a.join().ok()).unwrap_or(false)
             }
         };
@@ -173,8 +167,7 @@ fn tick(
     let prev = shared.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let same_track = prev.title == title && prev.artist == artist;
     let estimate = prev.position();
-    // A player changes the title before it has the new cover ready, and Windows then hands over the old cover or none.
-    // So the cover is asked for again for a few seconds, and kept only when it really changed.
+    // the title changes before the cover is ready, so the cover is asked for again for a few seconds
     let since = if same_track { prev.since.unwrap_or_else(Instant::now) } else { Instant::now() };
     let art = if should_fetch_art(same_track, since.elapsed(), prev.art.is_some()) {
         match fetch_art(&props) {
@@ -187,8 +180,7 @@ fn tick(
     } else {
         prev.art
     };
-    // Some players (browsers, mostly) report no timeline at all. Then the position is counted here: from the start of
-    // the track, or from the last line the user clicked, so lyrics can still follow along.
+    // browsers often report no timeline: count from the start of the track, or the last line clicked
     let (pos, dur) = match timeline(&session, playing) {
         Ok((pos, dur)) if dur > 0.0 => (pos, dur),
         _ => (seek_to.unwrap_or(if same_track { estimate } else { 0.0 }), 0.0),
@@ -211,12 +203,11 @@ fn tick(
     Ok(())
 }
 
-/// How long after a track starts its cover is asked for again every tick, and how long a track without one keeps trying.
+/// How long a new track's cover is asked for again, and how long a track without one keeps trying.
 const ART_SETTLE: Duration = Duration::from_secs(10);
 const ART_GIVE_UP: Duration = Duration::from_secs(60);
 
-/// Whether to read the cover now: always for a new track, and for a while after it, since the cover may still be the
-/// previous track's or missing.
+/// A new track's cover may still be the previous one's, or missing.
 fn should_fetch_art(same_track: bool, age: Duration, has_art: bool) -> bool {
     !same_track || age < ART_SETTLE || (!has_art && age < ART_GIVE_UP)
 }
@@ -225,8 +216,7 @@ fn session_id(s: &Session) -> String {
     s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default()
 }
 
-/// The player to show: the one the user switched to while it is still open, otherwise the one Windows calls current.
-/// Returns it with the number of open players and its app id.
+/// The one the user switched to, otherwise Windows' current one; with the number of players and its app id.
 fn pick_session(mgr: &Manager, preferred: &mut Option<String>, switch: bool) -> Option<(Session, usize, String)> {
     let sessions: Vec<Session> = mgr.GetSessions().ok()?.into_iter().collect();
     let mut ids: Vec<String> = sessions.iter().map(session_id).collect();
@@ -241,12 +231,12 @@ fn pick_session(mgr: &Manager, preferred: &mut Option<String>, switch: bool) -> 
     Some((session, ids.len(), shown))
 }
 
-/// The app id last asked about and its icon, so the shell is asked once per player.
+/// The app id last asked about, so the shell is asked once per player.
 type Logo = (String, Option<Arc<Art>>);
 
 fn logo_of(cache: &mut Logo, id: &str) -> Option<Arc<Art>> {
     if cache.0 != id {
-        // most players register their id with the Start menu; one that does not is found by its open window
+        // one that is not in the Start menu is found by its open window
         let rgba = crate::shell_icon::image_rgba(&format!(r"shell:AppsFolder\{id}"), 32).or_else(|| {
             let exe = crate::taskbar::windows().into_iter().find(|w| is_program(&w.exe, id))?.exe;
             crate::shell_icon::icon_rgba(std::path::Path::new(&exe))
@@ -256,13 +246,12 @@ fn logo_of(cache: &mut Logo, id: &str) -> Option<Arc<Art>> {
     cache.1.clone()
 }
 
-/// Whether the program at `path` is the one an id such as "Spotify.exe" names.
+/// Whether `path` is the program an id such as "Spotify.exe" names.
 fn is_program(path: &str, id: &str) -> bool {
     path.rsplit(['\\', '/']).next().is_some_and(|name| name.eq_ignore_ascii_case(id))
 }
 
-/// A readable name for an app id: "Spotify.exe" is "Spotify", a Store id keeps its last part, and the hashed id of a
-/// browser is just "Browser".
+/// "Spotify.exe" is "Spotify", a Store id keeps its last part, a browser's hashed id is "Browser".
 pub fn app_name(id: &str) -> String {
     let id = id.rsplit('!').next().unwrap_or(id);
     let id = id.rsplit(['\\', '/']).next().unwrap_or(id);
@@ -279,30 +268,28 @@ fn fetch_art(props: &windows::Media::Control::GlobalSystemMediaTransportControls
     let mut buf = vec![0u8; len as usize];
     reader.ReadBytes(&mut buf)?;
 
-    // Players hand over 16:9 thumbnails as often as square art; the UI draws a square, so cover-crop the centre
-    // instead of stretching.
+    // 16:9 thumbnails are common; the UI draws a square, so crop the centre
     let full = image::load_from_memory(&buf)?;
     let side = full.width().min(full.height());
     let img = full.crop_imm((full.width() - side) / 2, (full.height() - side) / 2, side, side).thumbnail(256, 256).to_rgba8();
     Ok(Art { size: [img.width() as usize, img.height() as usize], rgba: img.into_raw() })
 }
 
-/// Position is a snapshot taken at LastUpdatedTime, so add the time elapsed since while playing.
+/// Position is a snapshot taken at LastUpdatedTime.
 fn timeline(session: &windows::Media::Control::GlobalSystemMediaTransportControlsSession, playing: bool) -> windows::core::Result<(f64, f64)> {
     let t = session.GetTimelineProperties()?;
     let secs = |ticks: i64| ticks as f64 / 1e7;
     let dur = secs(t.EndTime()?.Duration - t.StartTime()?.Duration);
     let mut pos = secs(t.Position()?.Duration - t.StartTime()?.Duration);
     if playing {
-        // DateTime ticks are 100ns since 1601-01-01; Unix epoch is 11_644_473_600s later.
+        // 100 ns ticks since 1601-01-01
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
         pos += (now + 11_644_473_600.0 - secs(t.LastUpdatedTime()?.UniversalTime)).max(0.0);
     }
     Ok((pos.clamp(0.0, dur.max(0.0)), dur.max(0.0)))
 }
 
-/// Kicks off one fetch per track and returns the lyrics once they belong to the current track. A fetch that failed
-/// because the server could not be reached is tried again after a pause.
+/// One fetch per track; one that could not reach the server is tried again after a pause.
 fn lyrics_for(lyr: &Arc<LyricsCtx>, artist: &str, title: &str, dur: f64) -> Option<Arc<Lyrics>> {
     if !lyr.enabled.load(Ordering::Relaxed) || title.trim().is_empty() {
         return None;
@@ -342,9 +329,7 @@ mod tests {
 
     use super::*;
 
-    /// Plays nothing itself: while a song plays, logs how far each raw reading is from where the previous one said the
-    /// track would be. A steady player gives ~0; a player that reports in steps gives jumps.
-    /// Run: `cargo test --bin camel position_jitter -- --ignored --nocapture`
+    /// While a song plays: `cargo test --bin camel position_jitter -- --ignored --nocapture`
     #[test]
     #[ignore = "needs a song playing"]
     fn position_jitter() {

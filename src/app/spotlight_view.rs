@@ -5,9 +5,7 @@ use crate::prelude::*;
 use crate::{actions, spotlight};
 
 impl Notch {
-    /// Asks a worker thread for the file's real shell icon; the UI thread never waits on the shell, which takes tens to
-    /// hundreds of milliseconds the first time for a `.url` or `.lnk`. Finished icons are turned into textures here,
-    /// failures are cached as `None` so they are not asked for again.
+    /// On a worker thread: the shell takes up to hundreds of ms for a `.lnk`. Failures are cached as `None`.
     fn spot_icon(&mut self, ctx: &egui::Context, path: &std::path::Path) {
         while let Ok((p, rgba)) = self.spot_icon_rx.try_recv() {
             let tex = rgba.map(|(size, px): ([usize; 2], Vec<u8>)| {
@@ -55,8 +53,7 @@ impl Notch {
 
         ui::icon_search(&p, o + vec2(28.0, 25.0), fade(GRAY, a));
         let edit_rect = Rect::from_min_size(o + vec2(50.0, 8.0), vec2(SPOT_W - 70.0, 36.0));
-        // a copy, so the comparison below sees whether the user typed. Taking the string out left self.spot.query
-        // empty, which made every frame look like a keystroke: it re-ran the search and reset the selection.
+        // a copy: with the string taken out, every frame looks like a keystroke and resets the selection
         let mut query = self.spot.query.clone();
         let resp = ui.put(
             edit_rect,
@@ -88,7 +85,7 @@ impl Notch {
             return;
         }
         p.line_segment([o + vec2(0.0, 52.0), o + vec2(SPOT_W, 52.0)], Stroke::new(1.0, fade(fill(22), a)));
-        // Load real shell icons before the row loop (it borrows self immutably); cached so each path extracts once.
+        // before the row loop, which borrows self
         let icon_paths: Vec<std::path::PathBuf> = self
             .spot
             .hits
@@ -110,7 +107,6 @@ impl Notch {
             let ic = Rect::from_center_size(pos2(row.left() + 22.0, row.center().y), Vec2::splat(24.0));
             let real = self.spot_icons.get(&h.path).and_then(|o| o.as_ref());
             if let Some(tex) = real {
-                // The icon carries its own shape and transparency, so draw it as-is instead of a coloured tile.
                 p.image(tex, ic, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), fade(Color32::WHITE, a));
             } else {
                 let (bg, glyph): (Color32, fn(&egui::Painter, egui::Pos2, Color32)) = match h.kind {
@@ -145,7 +141,6 @@ impl Notch {
                     }
                 }
             };
-            // Selected row shows the action as a Raycast-style pill with an ↩ keycap; others keep a plain dim label.
             if selected {
                 let right = row.right() - 12.0;
                 let key = p.layout_no_wrap("↩".into(), bold(11.0), fade(Color32::WHITE, a));

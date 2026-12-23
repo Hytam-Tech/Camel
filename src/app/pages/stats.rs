@@ -4,11 +4,11 @@ use crate::prelude::*;
 use std::collections::VecDeque;
 
 const TILES: usize = 5;
-/// A tile: label, value, graph (its history and the value at its top), colour and hover text.
+/// Label, value, graph (its history and the value at its top), colour and hover text.
 type Tile<'a> = (&'a str, String, Option<(&'a VecDeque<f32>, f32)>, Color32, String);
 const INDIGO: Color32 = Color32::from_rgb(94, 92, 230);
 
-/// The history as a filled area across `rect`, newest on the right. `max` is the value at the top.
+/// Newest on the right; `max` is the value at the top.
 fn spark(p: &egui::Painter, rect: Rect, hist: &VecDeque<f32>, max: f32, color: Color32, a: f32) {
     if hist.len() < 2 {
         return;
@@ -17,7 +17,6 @@ fn spark(p: &egui::Painter, rect: Rect, hist: &VecDeque<f32>, max: f32, color: C
     let first = rect.right() - step * (hist.len() - 1) as f32;
     let points: Vec<_> =
         hist.iter().enumerate().map(|(i, v)| pos2(first + step * i as f32, rect.bottom() - rect.height() * (v / max).clamp(0.0, 1.0))).collect();
-    // Fill the area under the line: one trapezoid (two triangles) per segment down to the baseline.
     let fill = fade(color, a * 0.18);
     let mut mesh = egui::epaint::Mesh::default();
     for w in points.windows(2) {
@@ -33,14 +32,12 @@ fn spark(p: &egui::Painter, rect: Rect, hist: &VecDeque<f32>, max: f32, color: C
     p.add(egui::Shape::line(points, Stroke::new(1.3, fade(color, a))));
 }
 
-/// The top of a graph that shows bytes: the biggest sample, but never so small that a trickle looks like a flood.
+/// Never so small that a trickle looks like a flood.
 fn rate_max(hist: &VecDeque<f32>) -> f32 {
     hist.iter().copied().fold(64.0 * 1024.0, f32::max)
 }
 
 impl Notch {
-    /// How the PC is doing: CPU, memory, disk, network and battery as tiles with a small graph, the last minute of CPU and
-    /// memory, and the programs that use the CPU most. The extra readings only run while this page is open.
     pub(crate) fn tab_stats(&mut self, ui: &mut egui::Ui, o: egui::Pos2, a: f32) {
         self.monitor.refresh_detail(true);
         let p = ui.painter().clone();
@@ -51,9 +48,8 @@ impl Notch {
             Some(b) if s.charging || b > 20 => GREEN,
             Some(b) if b > 15 => ORANGE,
             Some(_) => RED,
-            None => DIM, // a desktop PC: no battery to warn about
+            None => DIM, // no battery
         };
-        // (label, value, history and its top, colour, hover text)
         let tiles: [Tile; TILES] = [
             ("CPU", format!("{:.0}%", s.cpu), Some((&s.cpu_hist, 100.0)), accent_color(), format!("{:.0}% of the processor in use", s.cpu)),
             ("Memory", format!("{:.0}%", s.ram), Some((&s.ram_hist, 100.0)), ORANGE, format!("{:.1} of {:.1} GB in use", s.ram_gb.0, s.ram_gb.1)),
@@ -82,7 +78,6 @@ impl Notch {
             match hist {
                 Some((h, max)) => spark(&p, strip, h, *max, *color, a),
                 None => {
-                    // battery: a bar instead of a graph
                     let bar = Rect::from_x_y_ranges(strip.x_range(), strip.bottom() - 3.0..=strip.bottom());
                     p.rect_filled(bar, 1.5, fade(fill(30), a));
                     let level = f32::from(s.battery.unwrap_or(100)) / 100.0;
@@ -92,7 +87,6 @@ impl Notch {
             ui.interact(tile, ui.scope_id().with(("stat", i)), Sense::hover()).on_hover_text(tip.as_str());
         }
 
-        // below: the last minute, and the busiest programs
         let (major, minor) = phi_columns();
         let top = o.y + TOP + STATS_TILE_H + GAP;
         let history = Rect::from_min_size(pos2(o.x + MARGIN, top), vec2(major, STATS_PANEL_H));

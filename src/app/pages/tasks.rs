@@ -4,8 +4,6 @@ use crate::reminders;
 use chrono::Local;
 
 impl Notch {
-    /// Reminders and to-dos: a field to add one ("17:30 call mom", "every 45m drink water", "buy milk") and the pending list.
-    /// Click the circle in front of a row to tick it off.
     pub(crate) fn tab_tasks(&mut self, ui: &mut egui::Ui, o: egui::Pos2, a: f32) {
         let p = ui.painter().clone();
         let field = Rect::from_min_size(o + vec2(MARGIN, TOP), vec2(OPEN_W - 2.0 * MARGIN, 20.0));
@@ -21,7 +19,7 @@ impl Notch {
                 .align(Align2::LEFT_CENTER),
         );
         if edit.clicked() {
-            // the overlay does not take keyboard focus by being clicked, so ask for it (the timer field does the same)
+            // the overlay does not take keyboard focus by being clicked
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {

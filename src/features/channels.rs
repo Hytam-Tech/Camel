@@ -1,13 +1,11 @@
-//! The mixer's channels. Apps that play audio are grouped by what they are for, the way Elgato Wave Link groups them: a
-//! fader per channel sets the volume of every app in it. The grouping starts from a list of well-known apps and anything
-//! the user moved is remembered by app name. Pure logic; the audio calls live in `services::mixer`.
+//! The mixer's channels: known apps by default, anything the user moved by app name.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 pub const NAMES: [&str; 5] = ["System", "Music", "Browser", "Voice", "Game"];
 
-/// Which app belongs where, as data: `assets/mixer-apps.json`. Anything not listed lands in Game, and hidden apps never show.
+/// From `assets/mixer-apps.json`. Anything not listed lands in Game, and hidden apps never show.
 struct Catalog {
     channels: [Vec<String>; 5],
     hidden: Vec<String>,
@@ -31,25 +29,23 @@ pub fn default_channel(app: &str) -> usize {
     CATALOG.channels.iter().position(|apps| apps.contains(&name)).unwrap_or(4)
 }
 
-/// The channel of an app: where the user put it, otherwise where it belongs by default.
 pub fn channel_of(app: &str, moved: &HashMap<String, usize>) -> usize {
     moved.get(&app.to_lowercase()).copied().filter(|c| *c < NAMES.len()).unwrap_or_else(|| default_channel(app))
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Strip {
-    /// Indexes into the list of apps given to `summarize`.
+    /// Indexes into the apps given to `summarize`.
     pub apps: Vec<usize>,
     /// The average level of the apps; 1.0 for an empty channel.
     pub level: f32,
-    /// True when the channel has apps and all of them are muted.
+    /// False for an empty channel.
     pub muted: bool,
     /// The loudest app right now, 0..1.
     pub peak: f32,
 }
 
-/// One entry per app name: a browser with many helper processes has many audio sessions, but it is one app. Returns the
-/// first index of each name, in order.
+/// The first index of each name: a browser with many audio sessions is one app.
 pub fn one_per_app(indexes: &[usize], name_of: impl Fn(usize) -> String) -> Vec<usize> {
     let mut seen = Vec::new();
     indexes
@@ -64,7 +60,6 @@ pub fn one_per_app(indexes: &[usize], name_of: impl Fn(usize) -> String) -> Vec<
         .collect()
 }
 
-/// A plain text report for a bug report: the output, and every audio session with its channel, level and mute state.
 pub fn report(version: &str, os: &str, output: &str, sessions: &[(&str, usize, f32, bool)], moved: usize) -> String {
     let mut out = format!(
         "Camel {version}
@@ -88,7 +83,7 @@ Audio sessions: {}
     out
 }
 
-/// One strip per channel from the apps' (name, level, muted, peak).
+/// `apps` is (name, level, muted, peak).
 pub fn summarize(apps: &[(&str, f32, bool, f32)], moved: &HashMap<String, usize>) -> [Strip; 5] {
     let mut strips: [Strip; 5] = Default::default();
     for (i, (name, ..)) in apps.iter().enumerate().filter(|(_, (name, ..))| !is_hidden(name)) {

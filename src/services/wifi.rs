@@ -1,5 +1,4 @@
-//! The Wi-Fi networks in range, and joining or leaving one Windows already has a profile for, through the WLAN API. No
-//! password is ever asked for, read or stored here: a network without a saved profile is listed but cannot be joined.
+//! Wi-Fi networks through the WLAN API. Only saved profiles can be joined: no password is asked for, read or stored.
 
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
@@ -11,19 +10,18 @@ use windows::Win32::NetworkManagement::WiFi::{
 };
 use windows::core::{GUID, HSTRING, PCWSTR};
 
-/// ERROR_NDIS_DOT11_POWER_STATE_INVALID: the adapter is there, its radio is off.
+/// ERROR_NDIS_DOT11_POWER_STATE_INVALID.
 const RADIO_OFF: u32 = 0x8034_2002;
-/// How long a network gets to connect before the panel says it did not.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Net {
     pub ssid: String,
-    /// 0 to 100, as Windows rates it.
+    /// 0 to 100.
     pub signal: u8,
     pub secured: bool,
     pub connected: bool,
-    /// The saved profile that joins it; None when Windows has never joined it.
+    /// None when Windows has never joined it.
     pub profile: Option<String>,
     adapter: GUID,
 }
@@ -31,7 +29,7 @@ pub struct Net {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
     Loading,
-    /// Why there is no list, in words for the panel.
+    /// Why there is no list, for the panel.
     Unavailable(String),
     Ready(Vec<Net>),
 }
@@ -39,7 +37,7 @@ pub enum Status {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub status: Status,
-    /// The network being joined, until it is connected or given up on.
+    /// Until it is connected or given up on.
     pub joining: Option<String>,
     pub error: Option<String>,
 }
@@ -49,7 +47,7 @@ enum Cmd {
     Leave(Net),
 }
 
-/// Reads the networks every two seconds for as long as it exists: the panel keeps one while it is open.
+/// Reads the networks every two seconds for as long as it exists.
 pub struct Service {
     shared: Arc<Mutex<Snapshot>>,
     tx: mpsc::Sender<Cmd>,
@@ -128,20 +126,18 @@ fn explain(code: u32) -> String {
     }
 }
 
-/// A network's name is chosen by whoever runs it, so control characters and direction overrides are dropped from it.
+/// The name is chosen by whoever runs the network, so control characters and direction overrides are dropped.
 fn ssid_text(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     text.chars().filter(|c| !c.is_control() && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')).collect()
 }
 
-/// Windows lists a network once per profile and once more without one. Joined here into one row each, connected first,
-/// then the strongest.
+/// Windows lists a network once per profile and once without: one row each, connected first, then the strongest.
 fn tidy(all: Vec<Net>) -> Vec<Net> {
     let mut out: Vec<Net> = Vec::new();
     for n in all.into_iter().filter(|n| !n.ssid.trim().is_empty()) {
         match out.iter_mut().find(|o| o.ssid == n.ssid && o.adapter == n.adapter && o.secured == n.secured) {
             Some(o) => {
-                // the profile in use wins over another one for the same name
                 if n.connected || o.profile.is_none() {
                     o.profile = n.profile.or(o.profile.take());
                 }
@@ -155,7 +151,6 @@ fn tidy(all: Vec<Net>) -> Vec<Net> {
     out
 }
 
-/// A session with the WLAN service, closed when dropped.
 struct Client(HANDLE);
 
 impl Drop for Client {
@@ -165,12 +160,12 @@ impl Drop for Client {
     }
 }
 
-/// A list the WLAN service allocated, freed when dropped.
+/// Allocated by the WLAN service, freed when dropped.
 struct Owned<T>(*mut T);
 
 impl<T> Drop for Owned<T> {
     fn drop(&mut self) {
-        // SAFETY: the pointer came from a WLAN call that hands its memory over, and is freed only here.
+        // SAFETY: the pointer came from a WLAN call and is freed only here.
         unsafe { WlanFreeMemory(self.0.cast()) };
     }
 }
@@ -182,21 +177,20 @@ fn check(code: u32) -> Result<(), u32> {
 impl Client {
     fn open() -> Result<Self, u32> {
         let (mut version, mut handle) = (0, HANDLE::default());
-        // SAFETY: both out-pointers are live locals; 2 is the client version since Vista.
+        // SAFETY: live out-pointers; 2 is the client version since Vista.
         check(unsafe { WlanOpenHandle(2, None, &mut version, &mut handle) })?;
         Ok(Self(handle))
     }
 
     fn adapters(&self) -> Result<Vec<GUID>, u32> {
         let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
-        // SAFETY: the handle is open, and `list` is a live out-pointer that is only read after success.
+        // SAFETY: the handle is open and `list` is read only after success.
         check(unsafe { WlanEnumInterfaces(self.0, None, &mut list) })?;
         if list.is_null() {
             return Ok(Vec::new());
         }
         let list = Owned(list);
-        // SAFETY: on success Windows filled `dwNumberOfItems` entries from `InterfaceInfo` on, alive until `list` drops.
-        // The pointer is taken from the allocation, not from a `[_; 1]` reference, so it may reach past the first entry.
+        // SAFETY: Windows filled `dwNumberOfItems` entries, alive until `list` drops; the pointer covers the whole allocation.
         let items = unsafe {
             let first = (&raw const (*list.0).InterfaceInfo).cast::<WLAN_INTERFACE_INFO>();
             std::slice::from_raw_parts(first, (*list.0).dwNumberOfItems as usize)
@@ -206,14 +200,14 @@ impl Client {
 
     fn scan(&self) {
         for adapter in self.adapters().unwrap_or_default() {
-            // SAFETY: the handle is open and `adapter` outlives the call; the optional arguments are all absent.
+            // SAFETY: the handle is open and `adapter` outlives the call.
             unsafe { WlanScan(self.0, &adapter, None, None, None) };
         }
     }
 
     fn networks(&self, adapter: GUID) -> Result<Vec<Net>, u32> {
         let mut list: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
-        // SAFETY: the handle is open, `adapter` and the out-pointer are live locals.
+        // SAFETY: the handle is open and the pointers are live locals.
         check(unsafe { WlanGetAvailableNetworkList(self.0, &adapter, 0, None, &mut list) })?;
         if list.is_null() {
             return Ok(Vec::new());
@@ -251,7 +245,7 @@ fn list() -> Result<Vec<Net>, u32> {
             Err(e) => failed = Some(e),
         }
     }
-    // one adapter that is off does not hide what another one sees
+    // one adapter that is off does not hide the others
     match failed {
         Some(e) if nets.is_empty() => Err(e),
         _ => Ok(tidy(nets)),
@@ -268,8 +262,7 @@ fn join(net: &Net) -> Result<(), u32> {
         dot11BssType: dot11_BSS_type_any,
         ..Default::default()
     };
-    // SAFETY: the handle is open; `params` and the profile name it points to outlive the call, and its null pointers
-    // mean "any" for a connection by profile.
+    // SAFETY: the handle is open, and `params` and its profile name outlive the call.
     check(unsafe { WlanConnect(client.0, &net.adapter, &params, None) })
 }
 
@@ -311,7 +304,7 @@ mod tests {
         assert_eq!(ssid_text("a\u{202E}b\nc".as_bytes()), "abc");
     }
 
-    /// Depends on the PC: only proves the calls are wired. Prints no network name.
+    /// Only proves the calls are wired. Prints no network name.
     #[test]
     fn the_wlan_service_answers() {
         println!("{:?}", list().map(|n| n.len()).map_err(explain));

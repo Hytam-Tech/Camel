@@ -1,11 +1,10 @@
-//! Pasting into the app that was in front before Camel: gives that window the keyboard back, then presses Ctrl+V.
-//! Nothing is pressed unless that exact window really is in front again; the item stays on the clipboard either way.
+//! Pastes into the app that was in front before Camel, only once that exact window is in front again.
 
 use crate::taskbar;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 
-/// A window of another program, with its process: Windows reuses window handles.
+/// With its process, because Windows reuses window handles.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Target {
     hwnd: isize,
@@ -20,7 +19,7 @@ fn pid_of(hwnd: isize) -> u32 {
 }
 
 impl Target {
-    /// The window in front, unless it is one of Camel's.
+    /// None when it is one of Camel's.
     pub fn in_front() -> Option<Self> {
         taskbar::foreground().map(|hwnd| Self { hwnd, pid: pid_of(hwnd) })
     }
@@ -29,7 +28,7 @@ impl Target {
         self.pid != 0 && pid_of(self.hwnd) == self.pid
     }
 
-    /// Gives it the keyboard. False when the window is gone.
+    /// False when the window is gone.
     pub fn bring_front(self) -> bool {
         let alive = self.alive();
         if alive {
@@ -44,13 +43,11 @@ pub enum Outcome {
     Pasted,
     /// The program runs as administrator and Camel does not: Windows drops the keys without an error.
     Blocked,
-    /// The window is gone, or another one is in front.
     Lost,
 }
 
 pub struct Paste {
     target: Target,
-    /// Its window was asked to come to the front.
     asked: bool,
     until: Instant,
 }
@@ -63,8 +60,7 @@ enum Step {
     GiveUp,
 }
 
-/// Focus only moves once the keys that picked the item are up. A held Enter would repeat into the other app, and a held
-/// Ctrl or Shift would change the shortcut; waiting means no key ever has to be released on the user's behalf.
+/// Waits until the keys are up: a held Enter would repeat into the other app, a held Ctrl change the shortcut.
 fn step(keys_down: bool, asked: bool, in_front: bool, late: bool) -> Step {
     match (keys_down, asked, in_front) {
         (false, false, _) => Step::BringFront,
@@ -79,7 +75,7 @@ impl Paste {
         Self { target, asked: false, until: Instant::now() + Duration::from_secs(2) }
     }
 
-    /// Called every frame until it returns how it ended.
+    /// Call every frame until it returns how it ended.
     pub fn poll(&mut self) -> Option<Outcome> {
         let in_front = Target::in_front() == Some(self.target);
         match step(keys_down(), self.asked, in_front, Instant::now() > self.until) {
@@ -98,7 +94,6 @@ impl Paste {
     }
 }
 
-/// Whether a modifier, Enter or a digit is held.
 fn keys_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_NUMPAD1, VK_NUMPAD9, VK_RETURN, VK_RWIN, VK_SHIFT};
     [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN, VK_RETURN]
@@ -106,19 +101,22 @@ fn keys_down() -> bool {
         .map(|k| k.0)
         .chain(u16::from(b'1')..=u16::from(b'9'))
         .chain(VK_NUMPAD1.0..=VK_NUMPAD9.0)
-        // SAFETY: takes a key code and only reads; the top bit (a negative value) means the key is down.
+        // SAFETY: only reads; a negative value means the key is down.
         .any(|k| unsafe { GetAsyncKeyState(i32::from(k)) } < 0)
 }
 
-fn blocked(pid: u32) -> bool {
+pub(crate) fn admin() -> bool {
     // SAFETY: no arguments.
-    let admin = unsafe { windows::Win32::UI::Shell::IsUserAnAdmin() }.as_bool();
-    // a token Camel may not even read belongs to a more privileged program
-    !admin && elevated(pid).unwrap_or(true)
+    unsafe { windows::Win32::UI::Shell::IsUserAnAdmin() }.as_bool()
 }
 
-/// Whether a process runs with administrator rights; None when Windows does not let Camel look.
-fn elevated(pid: u32) -> Option<bool> {
+fn blocked(pid: u32) -> bool {
+    // a token Camel may not even read belongs to a more privileged program
+    !admin() && elevated(pid).unwrap_or(true)
+}
+
+/// None when Windows does not let Camel look.
+pub(crate) fn elevated(pid: u32) -> Option<bool> {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
     use windows::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -157,13 +155,13 @@ mod tests {
 
     #[test]
     fn nothing_is_pressed_before_the_window_is_back_and_the_keys_are_up() {
-        // Ctrl+1 is still held: focus stays, even when the window is in front already
+        // Ctrl+1 is still held
         assert_eq!(step(true, false, false, false), Step::Wait);
         assert_eq!(step(true, true, true, false), Step::Wait);
         assert_eq!(step(false, false, false, false), Step::BringFront);
         assert_eq!(step(false, true, false, false), Step::Wait, "asked, not there yet");
         assert_eq!(step(false, true, true, false), Step::Press);
-        // too late: another window took the focus, or the keys never came up
+        // too late
         assert_eq!(step(false, true, false, true), Step::GiveUp);
         assert_eq!(step(true, false, false, true), Step::GiveUp);
         assert_eq!(step(true, true, true, true), Step::GiveUp);
@@ -177,9 +175,7 @@ mod tests {
 
     #[test]
     fn rights_can_be_read_for_a_process_of_our_own() {
-        // SAFETY: no arguments.
-        let admin = unsafe { windows::Win32::UI::Shell::IsUserAnAdmin() }.as_bool();
-        assert_eq!(elevated(std::process::id()), Some(admin));
+        assert_eq!(elevated(std::process::id()), Some(admin()));
         assert!(!blocked(std::process::id()));
         assert_eq!(elevated(0), None);
     }

@@ -1,13 +1,13 @@
-//! A QR code for a piece of text, as the pixels of a picture.
+//! A text as a QR code picture.
 
 use qrcode::{Color, QrCode};
 
-/// Pixels on a side of one dark or light square.
+/// Pixels per side of one square.
 const SCALE: usize = 8;
-/// Light squares around the code. Scanners need them to find the edge.
+/// Light squares around the code; scanners need them to find the edge.
 const QUIET: usize = 4;
 
-/// Black squares on white, with a quiet zone, as `(width, height, RGBA)`. None when the text is too long for a QR code.
+/// `(width, height, RGBA)`; None when the text is too long for a QR code.
 pub fn render(text: &str) -> Option<(usize, usize, Vec<u8>)> {
     let code = QrCode::new(text.as_bytes()).ok()?;
     let n = code.width();
@@ -37,7 +37,6 @@ mod tests {
         assert_eq!(w, h);
         assert_eq!(px.len(), w * h * 4);
         assert_eq!(w % SCALE, 0);
-        // the quiet zone is white all the way around
         assert!(px[..QUIET * SCALE * w * 4].iter().all(|b| *b == 255));
         // the finder pattern in the top-left corner starts with a dark square
         let corner = (QUIET * SCALE * w + QUIET * SCALE) * 4;

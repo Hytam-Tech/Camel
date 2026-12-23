@@ -1,7 +1,6 @@
 use crate::app::Notch;
 use crate::prelude::*;
 
-/// The Settings page: four groups, one shown at a time, each a short list of switches in two columns.
 const PAGES: [&str; 4] = ["General", "Media and data", "Alerts", "Dock"];
 const ROW: f32 = SETTINGS_ROW;
 
@@ -99,7 +98,6 @@ impl Notch {
             }
         }
         if self.settings_page == 0 {
-            // under both columns: the accent colour, as a row of swatches
             let row = Rect::from_min_size(pos2(o.x + MARGIN, o.y + APPS_TOP + 4.0 * ROW + GAP_S), vec2(OPEN_W - 2.0 * MARGIN, ROW));
             p.rect_filled(row, 9.0, fade(fill(15), a));
             p.text(pos2(row.left() + ROW_PAD, row.center().y), Align2::LEFT_CENTER, "Accent colour", font(12.0), fade(Color32::WHITE, a));
@@ -120,7 +118,6 @@ impl Notch {
             }
         }
         if self.settings_page == 3 {
-            // under both columns, the first of which has five rows: the icon size, as three chips
             let row = Rect::from_min_size(pos2(o.x + MARGIN, o.y + APPS_TOP + 5.0 * ROW + GAP_S), vec2(OPEN_W - 2.0 * MARGIN, ROW));
             p.rect_filled(row, 9.0, fade(fill(15), a));
             p.text(pos2(row.left() + ROW_PAD, row.center().y), Align2::LEFT_CENTER, "Icon size", font(12.0), fade(Color32::WHITE, a));
@@ -153,7 +150,6 @@ impl Notch {
             }
         }
         if self.settings_page == 1 {
-            // under the second column's two switches: where the sound of all apps is played
             let left = o.x + MARGIN + gw + GAP;
             let row = Rect::from_min_size(pos2(left, o.y + APPS_TOP + 2.0 * ROW), vec2(gw, ROW));
             p.rect_filled(row, 9.0, fade(fill(15), a));

@@ -10,7 +10,6 @@ impl Notch {
         let left = self.focus.remaining(now).as_secs_f32().ceil() as u64;
         let shown = format!("{:02}:{:02}", left / 60, left % 60);
 
-        // the time: click it (while stopped) and type a length, "30" or "25:30"
         let clock = Rect::from_min_size(o + vec2(MARGIN, TOP), vec2(phi_columns().0, 56.0));
         if let Some((mut buf, fresh)) = self.timer_edit.take() {
             let resp = ui.put(
@@ -39,12 +38,11 @@ impl Notch {
             p.text(clock.min + vec2(0.0, 4.0), Align2::LEFT_TOP, &shown, font(44.0), fade(Color32::WHITE, a));
             if !running && hit(ui, "timeedit", clock).on_hover_text("Click to type a time").clicked() {
                 self.timer_edit = Some((String::new(), true));
-                // the overlay does not take keyboard focus by being clicked, so ask for it (Spotlight does the same)
+                // the overlay does not take keyboard focus by being clicked
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
 
-        // rounds: focus and breaks follow each other by themselves, four focus sessions and then a long break
         let major = phi_columns().0;
         let chip = Rect::from_min_size(pos2(o.x + MARGIN + major - 58.0, o.y + TOP + 4.0), vec2(58.0, 20.0));
         let on = self.focus.rounds();
@@ -76,8 +74,6 @@ impl Notch {
             p.text(pos2(chip.right(), chip.bottom() + 9.0), Align2::RIGHT_CENTER, label, font(10.0), fade(self.phase_color(), a));
         }
 
-        // length: two grouped controls (presets, stepper) and a plain reset, inside the wide golden column.
-        // Each group is one track with segments, like the tab bar. Locked while a session runs.
         let track_y = o.y + TOP + 64.0;
         let segments = |ui: &mut egui::Ui, x: f32, seg_w: f32, labels: &[&str], selected: Option<usize>, key: &str, base: Color32| -> Option<usize> {
             let track = Rect::from_min_size(pos2(o.x + x, track_y), vec2(seg_w * labels.len() as f32 + 4.0, 24.0));

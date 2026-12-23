@@ -1,5 +1,4 @@
-//! Fonts and shaped text. `FontId` keeps egui's shape (a size and a family) so the pages read the same; underneath a
-//! family is a real font name DirectWrite shapes with, and a `Galley` is one or more lines GPUI has already shaped.
+//! Fonts and shaped text, in egui's terms (`FontId`, `Galley`).
 
 use ecolor::Color32;
 use emath::{Rect, Vec2, pos2, vec2};
@@ -24,8 +23,7 @@ impl FontId {
     }
 }
 
-/// The font families in use, resolved once at startup: the UI face and its semibold cut. SF Pro is not
-/// redistributable, so it is used only when found next to the exe; Open Sans is embedded as the fallback.
+/// SF Pro is not redistributable, so it is used only when found next to the exe; Open Sans is embedded.
 pub(crate) struct Fonts {
     text: std::rc::Rc<WindowTextSystem>,
     regular: SharedString,
@@ -39,7 +37,7 @@ impl Fonts {
 
     fn font(&self, id: &FontId) -> Font {
         let (family, weight) = match &id.family {
-            // `bold` is the name the pages ask for; it is the semibold cut, not a synthesised bold
+            // the semibold cut, not a synthesised bold
             FontFamily::Name(n) if &**n == "bold" => (self.bold.clone(), FontWeight::SEMIBOLD),
             _ => (self.regular.clone(), FontWeight::NORMAL),
         };
@@ -50,7 +48,6 @@ impl Fonts {
         TextRun { len, font: self.font(id), color: hsla(color), background_color: None, underline: None, strikethrough: None }
     }
 
-    /// One line, never wrapped. Newlines would panic GPUI's shaper, so they are turned into spaces.
     pub(crate) fn layout_no_wrap(&self, text: String, id: FontId, color: Color32) -> Arc<Galley> {
         let text = one_line(text);
         let run = self.run(&id, text.len(), color);
@@ -65,7 +62,6 @@ impl Fonts {
         })
     }
 
-    /// Text wrapped to `width`, laid out left or centred.
     pub(crate) fn layout(&self, text: String, id: FontId, color: Color32, width: f32, align: TextAlign) -> Arc<Galley> {
         let text = one_line(text);
         let run = self.run(&id, text.len(), color);
@@ -85,18 +81,17 @@ impl Fonts {
     }
 }
 
-/// GPUI's shapers reject newlines; the pages only ever draw single-line strings, so fold them.
+/// GPUI's shaper panics on newlines.
 fn one_line(text: String) -> String {
     if text.contains(['\n', '\r']) { text.replace(['\n', '\r'], " ") } else { text }
 }
 
-/// egui's default row height for a font size, so vertical centring (`size().y / 2.0`) lands where it used to.
+/// egui's default row height, which the pages' vertical centring relies on.
 pub(crate) fn line_height(size: f32) -> f32 {
     (size * 1.25).round()
 }
 
-/// `Color32` carries premultiplied alpha (`fill(40)` is grey 40 at alpha 40, not grey 40 at 16%), while GPUI wants
-/// straight alpha. Dividing the colour back out here is what keeps every translucent fill the brightness it had.
+/// `Color32` carries premultiplied alpha, GPUI wants straight.
 pub(crate) fn hsla(c: Color32) -> gpui_kit::Hsla {
     let [r, g, b, a] = c.to_srgba_unmultiplied();
     gpui_kit::Rgba { r: f32::from(r) / 255.0, g: f32::from(g) / 255.0, b: f32::from(b) / 255.0, a: f32::from(a) / 255.0 }.into()
@@ -107,9 +102,8 @@ pub(crate) enum Shaped {
     Wrapped(gpui_kit::WrappedLine),
 }
 
-/// Text that has been shaped and measured, ready to paint. Same role as egui's galley.
 pub(crate) struct Galley {
-    /// Bounding box with its origin at (0, 0); `rect.center()` is what the lyric scroller aligns on.
+    /// Its origin is at (0, 0).
     pub rect: Rect,
     pub(crate) line_height: f32,
     pub(crate) ascent: f32,
@@ -122,7 +116,7 @@ impl Galley {
         self.rect.size()
     }
 
-    /// Baseline of the first row, measured from the galley's top edge.
+    /// Baseline of the first row, from the top edge.
     pub fn baseline(&self) -> f32 {
         (self.line_height - (self.ascent + self.descent())) / 2.0 + self.ascent
     }
@@ -134,7 +128,7 @@ impl Galley {
         }
     }
 
-    /// Rows the text needed: 1 unless it wrapped.
+    /// 1 unless it wrapped.
     pub fn line_count(&self) -> usize {
         match &self.shaped {
             Shaped::One(_) => 1,
@@ -155,7 +149,7 @@ impl Galley {
     }
 }
 
-/// A styled run of text. Only the colour is ever set, so this is a thin stand-in for egui's `RichText`.
+/// Only the colour is ever set.
 pub(crate) struct RichText {
     pub(crate) text: String,
     pub(crate) color: Color32,
@@ -172,7 +166,7 @@ impl RichText {
     }
 }
 
-/// Stand-in for egui's `LayoutJob`: the one job the pages build is "this text, this font, wrapped, centred".
+/// One text in one font, wrapped and centred.
 pub(crate) struct LayoutJob {
     pub text: String,
     pub font: FontId,
@@ -211,7 +205,7 @@ mod tests {
             [to_u8(back.r), to_u8(back.g), to_u8(back.b), to_u8(back.a)]
         };
         assert_eq!(round(Color32::from_rgb(10, 132, 255)), [10, 132, 255, 255]);
-        // the premultiplied fills must come out full-brightness white at low alpha, not dark grey at low alpha
+        // white at low alpha, not dark grey
         assert_eq!(round(Color32::from_white_alpha(40)), [255, 255, 255, 40]);
         assert_eq!(round(Color32::TRANSPARENT)[3], 0);
     }

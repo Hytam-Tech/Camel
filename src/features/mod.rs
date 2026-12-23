@@ -1,4 +1,4 @@
-//! Platform-independent logic: parsing, data models, persistence. Prefer adding unit tests here.
+//! Platform-independent logic: parsing, data models, persistence.
 
 pub(crate) mod actions;
 pub(crate) mod apps;

@@ -1,7 +1,4 @@
-//! Plays everything the apps play on the default output through another output instead, driverless. Each playing app is
-//! captured with the process loopback API (see `loopback`), the captures are mixed, and the mix is rendered on the chosen
-//! output. The default output then only has to be a device nobody listens to, such as an unplugged second jack: apps play
-//! there, Camel plays the same sound in your headphones, and this is the place where a channel gets its own processing.
+//! Plays the default output's apps on another output: captures each with `loopback`, mixes, and renders there.
 
 use crate::loopback::{CHANNELS, ProcessCapture, RATE};
 use crate::mixer::Mixer;
@@ -19,21 +16,20 @@ use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::core::PCWSTR;
 
-/// What the router is doing, for the UI.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Status {
     #[default]
     Starting,
-    /// Mixing this many apps.
+    /// Number of apps mixed.
     Running(usize),
-    /// The chosen output is also the default one: the apps already play there, so nothing is routed.
+    /// The chosen output is the default one, so nothing is routed.
     SameDevice,
     Failed(String),
 }
 
-/// Frames of sound the output holds back so a late wake-up does not make a gap.
+/// Held back, so a late wake-up does not make a gap.
 const CUSHION_FRAMES: u32 = RATE / 1000 * 30;
-/// More than this queued on the output and new sound is dropped, so the delay cannot grow.
+/// Above this new sound is dropped, so the delay cannot grow.
 const MAX_QUEUED_FRAMES: u32 = RATE / 1000 * 90;
 
 pub struct Router {
@@ -43,7 +39,7 @@ pub struct Router {
 }
 
 impl Router {
-    /// Starts mixing to the output with id `target`.
+    /// `target` is the output's id.
     pub fn start(target: &str) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let status = Arc::new(Mutex::new(Status::Starting));
@@ -66,7 +62,6 @@ impl Drop for Router {
     }
 }
 
-/// An output we render on.
 struct Output {
     client: IAudioClient,
     render: IAudioRenderClient,
@@ -109,7 +104,7 @@ impl Output {
         unsafe { self.client.GetCurrentPadding().unwrap_or(0) }
     }
 
-    /// Queues as much of `samples` (interleaved stereo) as fits.
+    /// Interleaved stereo, as much as fits.
     fn write(&self, samples: &[f32]) {
         let free = self.frames.saturating_sub(self.queued()) as usize;
         let frames = (samples.len() / CHANNELS).min(free);
@@ -131,7 +126,7 @@ impl Drop for Output {
     }
 }
 
-/// Adds `input` into `mix`, growing `mix` with silence when `input` is longer.
+/// Grows `mix` with silence when `input` is longer.
 pub fn add_into(mix: &mut Vec<f32>, input: &[f32]) {
     if mix.len() < input.len() {
         mix.resize(input.len(), 0.0);
@@ -141,19 +136,17 @@ pub fn add_into(mix: &mut Vec<f32>, input: &[f32]) {
     }
 }
 
-/// Keeps the sum of several apps inside the range the output accepts. Quiet sound passes untouched; only what would
-/// clip is bent, so one app alone is never changed.
+/// Only what would clip is bent, so one app alone is never changed.
 pub fn limit(samples: &mut [f32]) {
     for s in samples {
         if s.abs() > 0.9 {
-            // from 0.9 up, ease towards 1.0, kept just under it
+            // from 0.9 up, ease towards 1.0
             *s = s.signum() * (0.9 + 0.1 * ((s.abs() - 0.9) / 0.1).tanh()).min(0.999);
         }
     }
 }
 
-/// Of the processes that play, the ones to capture. A capture takes a process and all its children, so a process whose
-/// parent plays as well is left out, or the same sound would be mixed twice. `procs` is (pid, parent pid).
+/// `procs` is (pid, parent pid). A capture includes children, so a child of a playing process is left out.
 pub fn capture_roots(procs: &[(u32, Option<u32>)]) -> Vec<u32> {
     let all: HashSet<u32> = procs.iter().map(|(p, _)| *p).collect();
     let mut roots: Vec<u32> = procs.iter().filter(|(_, parent)| !parent.is_some_and(|p| all.contains(&p))).map(|(p, _)| *p).collect();
@@ -166,7 +159,7 @@ fn run(target: &str, stop: &AtomicBool, status: &Mutex<Status>) {
     let set = |s: Status| *status.lock().unwrap_or_else(PoisonError::into_inner) = s;
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        timeBeginPeriod(1); // without it a 5 ms sleep takes up to 16 ms, and the sound breaks up
+        timeBeginPeriod(1); // without it a 5 ms sleep takes up to 16 ms and the sound breaks up
     }
     work(target, stop, &set);
     unsafe {
@@ -278,17 +271,14 @@ mod tests {
 
     #[test]
     fn a_child_of_a_playing_process_is_not_captured_twice() {
-        // browser (10) with an audio helper (11) that plays too, a player (20) alone, and a helper whose parent does not play
+        // browser (10) with an audio helper (11), a player (20), and a helper whose parent does not play
         let procs = [(10, Some(1)), (11, Some(10)), (20, Some(1)), (30, Some(99)), (30, Some(99))];
         assert_eq!(capture_roots(&procs), [10, 20, 30]);
         assert!(capture_roots(&[]).is_empty());
         assert_eq!(capture_roots(&[(5, None)]), [5]);
     }
 
-    /// Plays a quiet looped sound from a child PowerShell on the default output and routes it to the output named by
-    /// the environment variable `CAMEL_ROUTE_TO` (part of its name, e.g. `Headphones`) for six seconds. Needs a default
-    /// output other than that one, and you should hear the sound on the chosen output only.
-    /// Run it by hand: `$env:CAMEL_ROUTE_TO='Headphones'; cargo test --bin camel route_a_sound -- --ignored --nocapture`
+    /// `$env:CAMEL_ROUTE_TO='Headphones'; cargo test --bin camel route_a_sound -- --ignored --nocapture`
     #[test]
     #[ignore = "plays a quiet sound for a few seconds and needs a second output"]
     fn route_a_sound() {
@@ -301,7 +291,7 @@ mod tests {
         let sound = r"C:\Windows\Media\Alarm01.wav";
         let script = format!("$p = New-Object Media.SoundPlayer '{sound}'; $p.PlayLooping(); Start-Sleep 9");
         let mut child = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).spawn().unwrap();
-        // quiet: turn the child's own session down as soon as it shows up
+        // turn the child down as soon as it shows up
         let mut mixer = crate::mixer::Mixer::new().unwrap();
         let started = Instant::now();
         loop {

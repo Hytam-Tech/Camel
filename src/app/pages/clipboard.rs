@@ -3,7 +3,7 @@ use crate::clipboard::{self, Item};
 use crate::paste::Paste;
 use crate::prelude::*;
 
-/// Puts an item on the clipboard. False when Windows did not take it (another program holds the clipboard).
+/// False when another program holds the clipboard.
 fn copy(item: &Item) -> bool {
     let Ok(mut cb) = arboard::Clipboard::new() else { return false };
     match item {
@@ -15,7 +15,6 @@ fn copy(item: &Item) -> bool {
 }
 
 impl Notch {
-    /// Copies entry `i` and starts pasting it into the app that was in front before Camel.
     fn paste_item(&mut self, i: usize) {
         let Some(slot) = self.history.items().get(i) else { return };
         if !copy(&slot.item) {
@@ -28,7 +27,7 @@ impl Notch {
 
     pub(crate) fn tab_clipboard(&mut self, ui: &mut egui::Ui, o: egui::Pos2, a: f32) {
         let p = ui.painter().clone();
-        // the page is drawn a little longer while it fades out; keys and clicks only count while it is open
+        // the page is still drawn while it fades out; input only counts while it is open
         let live = self.mode == Mode::Open && self.paste.is_none();
         let typing = ui.input(|i| i.viewport().focused) == Some(true);
         if live && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -105,7 +104,6 @@ impl Notch {
                 p.rect_filled(row, 8.0, fade(fill(22), a));
             }
             let entry = &self.history.items()[idx];
-            // the end of the row holds the buttons while hovered, and otherwise the number for Ctrl+1 to Ctrl+9
             let more = matches!(entry.item, Item::Image(_)) || entry.secret.is_some();
             let used = if hover { 36.0 + if more { 40.0 } else { 0.0 } } else { 14.0 };
             let q = p.with_clip_rect(Rect::from_x_y_ranges(row.left() + ROW_PAD..=row.right() - ROW_PAD - used, row.y_range()));
@@ -132,7 +130,6 @@ impl Notch {
                     }
                 }
             }
-            // a pinned row carries a blue dot; hovering shows the Pin / Unpin button
             if entry.pinned {
                 p.circle_filled(pos2(row.left() + 4.0, row.center().y), 1.5, fade(accent_color(), a));
             }
@@ -147,7 +144,6 @@ impl Notch {
                 if r.clicked() {
                     pin = Some(idx);
                 }
-                // a picture can be read for its text (Windows OCR, on this PC), a hidden secret can be shown
                 if more {
                     let image = matches!(entry.item, Item::Image(_));
                     let t = Rect::from_center_size(pos2(b.left() - 18.0, row.center().y), vec2(36.0, ROW_H));

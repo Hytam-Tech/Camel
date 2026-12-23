@@ -55,7 +55,6 @@ impl Notch {
             self.apps_query = q;
         }
 
-        // leftovers from the last uninstall: shown only after its uninstaller finished, moved to the Recycle Bin on click
         let mut top = APPS_TOP;
         let mut visible = 3;
         let (mut clean, mut dismiss) = (false, false);
@@ -175,8 +174,7 @@ impl Notch {
         }
 
         if clean && let Some(found) = self.leftovers.clone() {
-            // First click: Recycle Bin only (undoable). Whatever is still there is locked (a shell extension Explorer has
-            // loaded); only a second, explicit click queues that for permanent deletion at the next restart.
+            // the first click only recycles; a second one queues what is still locked for deletion at the next restart
             let confirmed = std::mem::take(&mut self.leftovers_locked);
             apps::recycle(&found);
             let mut left: Vec<PathBuf> = found.iter().filter(|p| p.exists()).cloned().collect();
@@ -193,7 +191,7 @@ impl Notch {
                 };
                 self.show_toast(ToastIcon::Apps, title, body);
             } else {
-                // a second refusal: either not under Program Files or not queueable, so promising a restart would be wrong
+                // a second refusal: not under Program Files or not queueable, so a restart would not help
                 let body = if confirmed {
                     format!("{} folder(s) could not be removed. Close the program using them and try again", left.len())
                 } else {

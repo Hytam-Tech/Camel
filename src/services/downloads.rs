@@ -1,6 +1,4 @@
-//! Downloads in progress, seen as the partial files that browsers keep in the Downloads folder while a file arrives
-//! (`.crdownload` for Chrome and Edge, `.part` for Firefox). Only the names and sizes in that folder are read. A download
-//! that is done makes the partial file go away; the finished name is then reported once.
+//! Downloads, seen as the partial files browsers keep in the Downloads folder; only names and sizes are read.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -9,15 +7,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 const PARTIAL: [&str; 3] = ["crdownload", "part", "opdownload"];
-/// A partial file that has not grown for this long is paused or abandoned, not "in progress".
+/// Not grown for this long, a download is paused or abandoned.
 const STALE: u64 = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Active {
-    /// The name the file will have when it is done.
+    /// The final name.
     pub name: String,
     pub bytes: u64,
-    /// Bytes per second over the last look.
+    /// Bytes per second.
     pub speed: f64,
 }
 
@@ -27,22 +25,19 @@ struct Shared {
     finished: Vec<String>,
 }
 
-/// "report.pdf.crdownload" is "report.pdf". None for a file that is not partial.
+/// "report.pdf.crdownload" is "report.pdf"; None when not partial.
 fn final_name(file: &str) -> Option<String> {
     let (stem, ext) = file.rsplit_once('.')?;
     (PARTIAL.contains(&ext.to_lowercase().as_str()) && !stem.is_empty()).then(|| stem.to_owned())
 }
 
-/// What is known between two looks: the size each partial file had.
 #[derive(Default)]
 struct Tracker {
     seen: HashMap<String, u64>,
 }
 
 impl Tracker {
-    /// `partials` are the files now in the folder as (final name, bytes, seconds since changed). Returns who is in progress
-    /// and the names of the downloads that finished since the last look; `done` says whether a finished file with that name
-    /// exists, or is the newest file in the folder when the browser picked another name.
+    /// `partials` is (final name, bytes, seconds since changed). Returns the active ones and the names that finished.
     fn step(&mut self, partials: &[(String, u64, u64)], dt: f64, done: impl Fn(&str) -> Option<String>) -> (Vec<Active>, Vec<String>) {
         let mut active = Vec::new();
         for (name, bytes, age) in partials {
@@ -76,7 +71,7 @@ fn list_partials(dir: &Path) -> Vec<(String, u64, u64)> {
         .collect()
 }
 
-/// The file a finished download turned into: the expected name, or else the newest file of the last seconds.
+/// The expected name, or else the newest file of the last seconds.
 fn finished_file(dir: &Path, expected: &str) -> Option<String> {
     if dir.join(expected).is_file() {
         return Some(expected.to_owned());
@@ -128,12 +123,11 @@ impl Service {
         self.enabled.store(on, Ordering::Relaxed);
     }
 
-    /// The downloads that are arriving now.
     pub fn active(&self) -> Vec<Active> {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner).active.clone()
     }
 
-    /// The names of the downloads that finished since the last call, each reported once.
+    /// Each is reported once.
     pub fn take_finished(&self) -> Vec<String> {
         std::mem::take(&mut self.shared.lock().unwrap_or_else(PoisonError::into_inner).finished)
     }
@@ -162,7 +156,6 @@ mod tests {
         let (a, f) = t.step(&[], 1.0, |n| Some(n.to_owned()));
         assert!(a.is_empty());
         assert_eq!(f, ["a.zip"]);
-        // reported once
         assert!(t.step(&[], 1.0, |n| Some(n.to_owned())).1.is_empty());
     }
 

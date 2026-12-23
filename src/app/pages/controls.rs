@@ -6,12 +6,9 @@ use crate::weather::{Status, describe};
 
 type Icon = fn(&egui::Painter, egui::Pos2, Color32);
 
-/// Width of the weather card on the left; the tiles take the rest.
 const CARD_W: f32 = 164.0;
 
 impl Notch {
-    /// One panel for the quick things, like a control center: the weather on the left, and on the right tiles for Wi-Fi,
-    /// Bluetooth, the microphone, sound, keep awake and the minimal notch. A lit tile is on; a click flips it.
     pub(crate) fn tab_controls(&mut self, ui: &mut egui::Ui, o: egui::Pos2, a: f32) {
         self.radios.watch();
         if self.controls_at.elapsed() > Duration::from_secs(2) {
@@ -61,7 +58,6 @@ impl Notch {
             );
             let room = tile.right() - GAP - (badge.x + 12.0 + GAP);
             let color = fade(if available { Color32::WHITE } else { DIM }, a);
-            // a connected Bluetooth device with a battery: its name under the label and the level on the right
             let device = (i == 1 && lit).then(|| radio.batteries.first()).flatten();
             let galley = crate::widgets::fit_bold(&p, label, 11.5, room, color);
             let ty = if device.is_some() { tile.center().y - galley.size().y / 2.0 - 5.0 } else { tile.center().y - galley.size().y / 2.0 };
@@ -70,7 +66,6 @@ impl Notch {
                 let level = format!("{pct}%");
                 let lw = p.layout_no_wrap(level.clone(), bold(10.0), fade(GRAY, a)).size().x;
                 p.text(pos2(tile.right() - GAP, tile.center().y + 6.0), Align2::RIGHT_CENTER, level, bold(10.0), fade(if *pct <= 20 { RED } else { GRAY }, a));
-                // the name never runs into the level: it is cut with an ellipsis to the room left of it
                 let space = room - lw - 6.0;
                 let mut shown = name.clone();
                 let mut sub = p.layout_no_wrap(shown.clone(), font(9.0), fade(GRAY, a));
@@ -94,7 +89,6 @@ impl Notch {
         }
     }
 
-    /// The weather where you are: the temperature large, the conditions and humidity under it. A click switches it on or off.
     fn weather_card(&mut self, ui: &mut egui::Ui, card: Rect, a: f32) {
         let p = ui.painter().clone();
         let resp = hit(ui, "weather-card", card).on_hover_text(if self.settings.weather {

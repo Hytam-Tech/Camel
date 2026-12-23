@@ -1,4 +1,4 @@
-//! Colour codes: "#ff8800" to "rgb(255, 136, 0)" and the other way round, with the HSL value for the detail line.
+//! Colour codes: "#ff8800" to "rgb(255, 136, 0)" and back.
 
 /// Hex digits of "#rgb" or "#rrggbb", with or without the hash.
 fn parse_hex(s: &str) -> Option<(u8, u8, u8)> {
@@ -44,8 +44,7 @@ fn hsl((r, g, b): (u8, u8, u8)) -> (u16, u8, u8) {
     (((h * 60.0).round() as u16) % 360, (s * 100.0).round() as u8, (l * 100.0).round() as u8)
 }
 
-/// `(title, detail)` for what was typed when it is a colour: a hex code gives rgb(...), an rgb value gives the hex code.
-/// A bare "ff8800" is only taken with the word "color" in front, or it would catch every word made of hex digits ("bad").
+/// `(title, detail)`. A bare "ff8800" needs the word "color", or words made of hex digits ("bad") would match.
 pub fn answer(query: &str) -> Option<(String, String)> {
     let q = query.trim().to_lowercase();
     let (word, rest) = match q.strip_prefix("color ").or_else(|| q.strip_prefix("colour ")) {

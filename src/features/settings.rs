@@ -22,13 +22,11 @@ pub struct Settings {
     pub key_toasts: bool,
     pub device_toasts: bool,
     pub minimal: bool,
-    /// Camel's dock at the bottom of the screen in place of the Windows taskbar, which is hidden while it is on.
+    /// Camel's dock in place of the Windows taskbar.
     pub dock: bool,
-    /// Size of the dock's icons: 0 small, 1 medium, 2 large.
+    /// 0 small, 1 medium, 2 large.
     pub dock_size: u8,
-    /// The dock slides away until the pointer reaches the bottom edge, and leaves its strip to the windows.
     pub dock_autohide: bool,
-    /// The dock's status items, each on its own switch.
     pub dock_volume: bool,
     pub dock_battery: bool,
     pub dock_network: bool,
@@ -36,33 +34,29 @@ pub struct Settings {
     pub dock_weather: bool,
     pub dock_readings: bool,
     pub dock_tray: bool,
-    /// Index of the accent colour in `ACCENTS`.
+    /// Index in `ACCENTS`.
     pub accent: usize,
-    /// Show the temperature and humidity of where you are on the Clock page. It contacts a weather service with your
-    /// rounded location, so it can be switched off.
+    /// Sends the rounded location to a weather service, so it can be switched off.
     pub weather: bool,
-    /// Show the Claude Code sessions on this PC (read from its local transcripts) and tell when one is done or needs you.
+    /// Reads the local session files of Claude Code, Codex and Gemini CLI.
     pub agents: bool,
-    /// CPU and memory use in the closed notch, in a strip beside the cover.
+    /// CPU and memory in the closed notch.
     pub readings: bool,
-    /// Tell when a browser download finishes and show that one is arriving, from the partial files in the Downloads folder.
     pub downloads: bool,
-    /// Run the plugins found in %APPDATA%Camelplugins.
     pub plugins: bool,
-    /// A city to use instead of the Windows location.
+    /// Used instead of the Windows location.
     pub city: String,
-    /// Apps the user moved to another mixer channel, by lowercase app name.
+    /// Mixer channel by lowercase app name.
     pub channel_overrides: std::collections::HashMap<String, usize>,
-    /// Id of the output the sound of all apps is played through instead of the default one; empty is off.
+    /// Id of the output all sound is routed to; empty is off.
     pub route_to: String,
-    /// Seconds the user shifted the lyrics of a track by (Shift+click on a line), by lowercase "artist\ntitle".
+    /// Seconds by lowercase "artist\ntitle".
     pub lyric_offsets: std::collections::HashMap<String, f64>,
-    /// Which version of the defaults this file was written for; a file without one is older than any version.
+    /// Version of the defaults this file was written for.
     #[serde(default)]
     pub version: u32,
 }
 
-/// Tracks whose lyric shift is remembered; the file does not grow without end.
 const MAX_LYRIC_OFFSETS: usize = 300;
 
 impl Default for Settings {
@@ -106,7 +100,6 @@ impl Default for Settings {
     }
 }
 
-/// %APPDATA%\Camel: settings, reminders and the crash log live here.
 pub fn data_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Camel"))
 }
@@ -124,9 +117,7 @@ impl Settings {
         s
     }
 
-    /// Stamps an older file with the current version. Never flips a user choice: switching the weather (which sends a
-    /// rough location to open-meteo) back on for someone who turned it off would share data without consent.
-    /// Returns whether anything changed.
+    /// Never flips a user choice: the weather back on would share a location without consent. Returns whether anything changed.
     fn migrate(&mut self) -> bool {
         if self.version >= VERSION {
             return false;
@@ -135,12 +126,11 @@ impl Settings {
         true
     }
 
-    /// The remembered lyric shift of a track, 0 when there is none.
     pub fn lyric_offset(&self, track: &str) -> f64 {
         self.lyric_offsets.get(&track.to_lowercase()).copied().unwrap_or(0.0)
     }
 
-    /// Remembers the lyric shift of a track; a shift under a tenth of a second is no shift and is forgotten.
+    /// A shift under a tenth of a second is no shift and is forgotten.
     pub fn set_lyric_offset(&mut self, track: &str, seconds: f64) {
         let key = track.to_lowercase();
         if seconds.abs() < 0.1 {
@@ -171,9 +161,7 @@ fn schtasks(args: &[&str]) -> bool {
     std::process::Command::new(crate::platform::system_tool("schtasks.exe")).args(args).creation_flags(0x0800_0000).output().is_ok_and(|o| o.status.success())
 }
 
-/// The real state, not the saved setting: a task or a `Run` entry exists.
-/// Writes `bytes` to a sibling `.tmp` file, then renames it over `path`. A crash or power loss mid-save leaves the old
-/// file intact instead of an empty one (a plain `fs::write` truncates first, and `load` would then fall back to defaults).
+/// Through a sibling `.tmp` file, so a crash mid-save leaves the old file intact.
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes)?;
@@ -186,10 +174,7 @@ pub fn autostart_enabled() -> bool {
     in_run || schtasks(&["/Query", "/TN", "Camel"])
 }
 
-/// Starts Camel at logon. A program that asks for administrator rights is silently skipped when it starts from the
-/// `Run` key, so the release exe is registered as a scheduled task instead, elevated only from Program Files. The plain `Run`
-/// entry is the fallback when the task cannot be created (an unelevated debug build). Returns whether the requested
-/// state was reached: a task made by an elevated Camel cannot be deleted by an unelevated one.
+/// A scheduled task, because Windows skips elevated programs under `Run`; that entry is the fallback. Returns whether it worked.
 pub fn set_autostart(on: bool) -> bool {
     use winreg::{RegKey, enums::*};
     let run = || RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN_KEY).ok().map(|(k, _)| k);
@@ -201,8 +186,7 @@ pub fn set_autostart(on: bool) -> bool {
         return !autostart_enabled();
     }
     let Ok(exe) = std::env::current_exe() else { return false };
-    // A fresh, unpredictable name opened with create_new: a fixed name in %TEMP% could be swapped by another process
-    // between the write and schtasks reading it, registering its own command to run elevated at logon.
+    // an unpredictable name with create_new: another process could swap a fixed one and register its own command
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let file = std::env::temp_dir().join(format!("camel-task-{}-{nonce}.xml", std::process::id()));
     // schtasks wants UTF-16 with a byte order mark
@@ -225,14 +209,12 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// True when `exe` lives under Program Files, which only administrators can write. Only then may the logon task run
-/// elevated: from a user-writable folder (Downloads), any process could swap the exe or plant a DLL beside it and be
-/// started as administrator at the next logon without a UAC prompt.
+/// Only under Program Files may the logon task run elevated: elsewhere any process could swap the exe.
 pub(crate) fn admin_only_folder(exe: &Path) -> bool {
     ["ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(std::env::var_os).any(|d| exe.starts_with(d))
 }
 
-/// Logon task (elevated only when `elevated`), and none of the schtasks defaults that stop a task on battery power.
+/// Without the schtasks defaults that stop a task on battery power.
 fn task_xml(exe: &str, elevated: bool) -> String {
     let level = if elevated { "HighestAvailable" } else { "LeastPrivilege" };
     format!(

@@ -1,6 +1,6 @@
 //! Guesses whether copied text is a password, key, token or card number, so lists and toasts can hide it.
 
-/// Tokens that say what they are. What follows the prefix must still look random (16 characters or more, a digit).
+/// What follows the prefix must still look random (16 characters or more, a digit).
 const PREFIXES: [&str; 27] = [
     "ghp_",
     "gho_",
@@ -31,8 +31,7 @@ const PREFIXES: [&str; 27] = [
     "shpat_",
 ];
 
-/// What the text seems to be, or None for ordinary text. It is a guess: short or plain-word passwords look like any
-/// other word and are not found.
+/// A guess: short or plain-word passwords are not found.
 pub fn kind(text: &str) -> Option<&'static str> {
     let text = text.trim();
     if text.contains("-----BEGIN") && text.contains("PRIVATE KEY") {
@@ -59,7 +58,7 @@ fn known_token(text: &str) -> bool {
     })
 }
 
-/// A payment card number, in one piece or in the groups printed on the card, with a valid check digit.
+/// In one piece or in groups, with a valid check digit.
 fn card(text: &str) -> bool {
     let mut groups: Vec<&str> = Vec::new();
     for w in text.split(|c: char| !(c.is_alphanumeric() || c == '.')).map(|w| w.trim_matches('.')).filter(|w| !w.is_empty()) {
@@ -94,8 +93,7 @@ fn luhn(digits: &str) -> bool {
     sum.is_multiple_of(10)
 }
 
-/// A long token that jumps between digits, capitals and small letters far more often than names and words do. Commit
-/// hashes and UUIDs are left alone: people copy them all day and they open nothing.
+/// Commit hashes and UUIDs are left alone: they are copied all day and open nothing.
 fn random(s: &str) -> bool {
     let b = s.as_bytes();
     let hex = |b: &[u8]| b.iter().all(u8::is_ascii_hexdigit);
@@ -118,7 +116,7 @@ fn random(s: &str) -> bool {
     jumps * 3 > all
 }
 
-/// One word with small letters, capitals, digits and a symbol, and none of the characters of links, paths and code.
+/// Small letters, capitals, digits and a symbol, without the characters of links, paths and code.
 fn password(s: &str) -> bool {
     (10..=64).contains(&s.len())
         && s.bytes().all(|c| c.is_ascii_graphic() && !b"()[]{}<>\"'`;=/\\|,:".contains(&c))

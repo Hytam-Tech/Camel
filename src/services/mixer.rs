@@ -1,4 +1,4 @@
-//! Master + per-app volume through WASAPI. Must be used from a COM-initialised thread (the UI thread).
+//! Master and per-app volume through WASAPI. Needs a COM-initialised thread (the UI thread).
 
 use std::ptr::null;
 use sysinfo::{Pid, ProcessesToUpdate, System};
@@ -16,7 +16,7 @@ pub struct AppVolume {
     pub pid: u32,
     pub level: f32,
     pub muted: bool,
-    /// How loud the app is right now, 0..1; updated by `read_peaks`.
+    /// 0..1, updated by `read_peaks`.
     pub peak: f32,
     ctl: ISimpleAudioVolume,
     meter: Option<IAudioMeterInformation>,
@@ -38,14 +38,14 @@ impl Mixer {
             let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
             let endpoint = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)?;
             let manager = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)?;
-            let device_id = device.GetId()?.to_string()?;
+            let device_id = crate::system::device_id(&device)?;
             let mut m = Self { device_id, endpoint, manager, names: System::new(), master: 0.0, apps: Vec::new() };
             m.refresh()?;
             Ok(m)
         }
     }
 
-    /// The id of the output this mixer was made for; when the default output changes, the mixer has to be made again.
+    /// When the default output changes, the mixer has to be made again.
     pub fn device_id(&self) -> &str {
         &self.device_id
     }
@@ -61,7 +61,7 @@ impl Mixer {
                     continue;
                 }
                 let ctl2: IAudioSessionControl2 = session.cast()?;
-                // returns S_OK (0) for system sounds, S_FALSE (1) for others; both count as is_ok()
+                // S_OK (0) for system sounds, S_FALSE (1) for others; both count as is_ok()
                 let system = ctl2.IsSystemSoundsSession().0 == 0;
                 let pid = if system { 0 } else { ctl2.GetProcessId()? };
                 let name = if system { "System sounds".to_owned() } else { self.process_name(pid) };
@@ -91,7 +91,7 @@ impl Mixer {
         let _ = unsafe { self.endpoint.SetMasterVolumeLevelScalar(v, null()) };
     }
 
-    /// The current loudness of every app, a cheap read that can run every frame.
+    /// Cheap enough for every frame.
     pub fn read_peaks(&mut self) {
         for a in &mut self.apps {
             a.peak = a.meter.as_ref().and_then(|m| unsafe { m.GetPeakValue().ok() }).unwrap_or(0.0);
@@ -113,7 +113,7 @@ impl Mixer {
     }
 }
 
-/// Master volume and mute only: one COM call per read, so Camel can watch it all the time for the volume HUD.
+/// One COM call per read, so it can be watched all the time.
 pub struct Master(IAudioEndpointVolume);
 
 impl Master {
@@ -139,7 +139,7 @@ impl Master {
     }
 }
 
-/// Flips mute on the default speakers (or microphone) and returns the new state; None when there is no such device.
+/// Returns the new state; None when there is no such device.
 pub fn toggle_mute(mic: bool) -> Option<bool> {
     unsafe {
         let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
@@ -151,7 +151,7 @@ pub fn toggle_mute(mic: bool) -> Option<bool> {
     }
 }
 
-/// Whether the default speakers (or microphone) are muted; None when there is no such device.
+/// None when there is no such device.
 pub fn is_muted(mic: bool) -> Option<bool> {
     unsafe {
         let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;

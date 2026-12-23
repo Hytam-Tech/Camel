@@ -6,24 +6,22 @@ use std::hash::{Hash, Hasher};
 use std::io::Cursor;
 
 const CAP: usize = 200;
-/// Pinned items survive new copies, so only a few can be pinned and the list always has room for fresh ones.
+/// So the list always has room for fresh items.
 const MAX_PINNED: usize = 6;
-/// A longer text is cut. 200 full ones are 4 million characters, about 4 MB of plain English.
+/// A longer text is cut.
 const MAX_CHARS: usize = 20_000;
-/// Images are kept as compressed PNG, so a screenshot costs hundreds of KB, not the 8 MB of its raw pixels.
-/// All images together stay under this; the oldest go first.
+/// Bytes of compressed PNG for all images together; the oldest go first.
 const IMAGE_BUDGET: usize = 24 * 1024 * 1024;
-/// A bigger picture than 4096 x 4096 is not worth keeping.
 pub(crate) const MAX_PIXELS: u64 = 4096 * 4096;
 
 #[derive(Clone)]
 pub struct Pic {
-    /// Hash of the PNG bytes: the same picture copied twice is one entry, and the key of its thumbnail texture.
+    /// Hash of the PNG: a picture copied twice is one entry. Also the key of its thumbnail.
     pub id: u64,
     pub w: u32,
     pub h: u32,
     png: Vec<u8>,
-    /// Thumbnail size and RGBA pixels (at most 64 x 40).
+    /// Size and RGBA pixels, at most 64 x 40.
     pub thumb: ([usize; 2], Vec<u8>),
 }
 
@@ -32,22 +30,20 @@ impl Pic {
         self.png.len().div_ceil(1024)
     }
 
-    /// The full picture again, to put it back on the clipboard: (width, height, RGBA).
+    /// (width, height, RGBA).
     pub fn to_rgba(&self) -> Option<(u32, u32, Vec<u8>)> {
         let img = image::load_from_memory_with_format(&self.png, image::ImageFormat::Png).ok()?.to_rgba8();
         Some((img.width(), img.height(), img.into_raw()))
     }
 }
 
-/// Builds an entry from the RGBA pixels of a clipboard image. None when the buffer does not match the size, or the
-/// picture is empty, absurdly large or does not compress below the budget.
+/// None when the buffer does not match the size, or the picture is empty or too large.
 pub fn make_pic(w: usize, h: usize, rgba: Vec<u8>) -> Option<Pic> {
     if w == 0 || h == 0 || (w as u64) * (h as u64) > MAX_PIXELS || rgba.len() != w * h * 4 {
         return None;
     }
     let img = image::RgbaImage::from_raw(w as u32, h as u32, rgba)?;
-    // fast deflate with the Sub filter: cheap enough to run while the toast shows, and smooth areas (gradients,
-    // screenshots) shrink a lot, unlike with no filter at all
+    // cheap enough to run while the toast shows, and still shrinks screenshots a lot
     let mut png = Vec::new();
     let enc =
         image::codecs::png::PngEncoder::new_with_quality(Cursor::new(&mut png), image::codecs::png::CompressionType::Fast, image::codecs::png::FilterType::Sub);
@@ -82,7 +78,7 @@ impl Item {
 pub struct Slot {
     pub item: Item,
     pub pinned: bool,
-    /// What kind of secret the text seems to be. Lists show this instead of the text until the user asks for it.
+    /// What kind of secret it seems to be; lists show this instead of the text.
     pub secret: Option<&'static str>,
     revealed: bool,
 }
@@ -92,7 +88,7 @@ impl Slot {
         self.secret.is_some() && !self.revealed
     }
 
-    /// The row's text: at most `max` characters, or a mask for a hidden secret.
+    /// A mask for a hidden secret.
     pub fn line(&self, max: usize) -> String {
         match (&self.item, self.secret) {
             (Item::Text(_), Some(kind)) if !self.revealed => mask(kind),
@@ -114,7 +110,6 @@ fn text_matches(text: &str, secret: Option<&str>, q: &str) -> bool {
     secret.map_or_else(|| text.to_lowercase().contains(q), |kind| mask(kind).to_lowercase().contains(q))
 }
 
-/// The same for a text outside the history list.
 pub fn matches(text: &str, q: &str) -> bool {
     text_matches(text, secrets::kind(text), q)
 }
@@ -135,12 +130,11 @@ impl History {
         let secret = if let Item::Text(t) = &item { secrets::kind(t) } else { None };
         self.0.insert(0, Slot { item, pinned, secret, revealed: false });
         self.pinned_first();
-        // trimmed oldest first; pinned items never go
         while self.0.len() > CAP {
             let Some(i) = self.0.iter().rposition(|s| !s.pinned) else { break };
             self.0.remove(i);
         }
-        // keep the compressed pictures inside the budget, dropping the oldest first but never the newest
+        // never the newest
         let bytes = |h: &History| h.0.iter().map(|s| if let Item::Image(p) = &s.item { p.png.len() } else { 0 }).sum::<usize>();
         while bytes(self) > IMAGE_BUDGET {
             let Some(i) = self.0.iter().rposition(|s| !s.pinned && matches!(s.item, Item::Image(_)) && !s.item.same(&newest)) else { break };
@@ -148,14 +142,12 @@ impl History {
         }
     }
 
-    /// Pinned items first, each group keeping its newest-first order.
     fn pinned_first(&mut self) {
         self.0.sort_by_key(|s| !s.pinned);
     }
 
-    /// Newest first; copying the same text again moves it to the top instead of duplicating it.
     pub fn push_text(&mut self, text: &str) {
-        // kept as copied: a paste must not lose the indentation of the first line
+        // kept as copied: a paste must not lose the first line's indentation
         let t: String = text.chars().take(MAX_CHARS).collect();
         if !t.trim().is_empty() {
             self.put(Item::Text(t));
@@ -170,7 +162,6 @@ impl History {
         &self.0
     }
 
-    /// The entries that contain `query`, in list order; all of them for an empty one.
     // shortcut: lowercases every text on each call, a few ms when all 200 are at the length limit; cache it if that shows
     pub fn find(&self, query: &str) -> Vec<usize> {
         let q = query.trim().to_lowercase();
@@ -183,12 +174,11 @@ impl History {
         }
     }
 
-    /// Hides every secret again, for when the list closes.
     pub fn hide_secrets(&mut self) {
         self.0.iter_mut().for_each(|s| s.revealed = false);
     }
 
-    /// Pins or unpins entry `i`. False when it cannot be pinned: no such entry, or the pin limit is reached.
+    /// False when there is no such entry or the pin limit is reached.
     pub fn toggle_pin(&mut self, i: usize) -> bool {
         let pinned_now = self.0.iter().filter(|s| s.pinned).count();
         let Some(s) = self.0.get_mut(i) else { return false };
@@ -206,14 +196,12 @@ impl History {
         }
     }
 
-    /// Clears everything except the pinned items.
     pub fn clear(&mut self) {
         self.0.retain(|s| s.pinned);
     }
 }
 
-/// Moves the selection by `by` rows and scrolls just enough to keep it in view; with no move, a selection that was
-/// scrolled out of view comes back to the nearest visible row. Returns (selected, scroll) for `len` entries, `rows` shown.
+/// Returns (selected, scroll). With no move, a selection scrolled out of view comes back to the nearest visible row.
 pub fn move_selection(sel: usize, scroll: usize, by: i32, rows: usize, len: usize) -> (usize, usize) {
     if len == 0 {
         return (0, 0);
@@ -227,13 +215,12 @@ pub fn move_selection(sel: usize, scroll: usize, by: i32, rows: usize, len: usiz
     (sel, scroll.clamp((sel + 1).saturating_sub(rows), sel).min(max_scroll))
 }
 
-/// Copied text for a toast or a Spotlight row: one line, or a mask when it looks like a secret.
+/// A mask when it looks like a secret.
 pub fn preview(text: &str, max: usize) -> String {
     let start = text.char_indices().nth(MAX_CHARS).map_or(text, |(i, _)| &text[..i]);
     secrets::kind(start).map_or_else(|| one_line(text, max), mask)
 }
 
-/// One line of at most `max` characters for a list row.
 pub fn one_line(s: &str, max: usize) -> String {
     crate::widgets::clean_text(&s.chars().take(max * 2).collect::<String>()).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
 }
@@ -309,8 +296,7 @@ mod tests {
         assert_eq!(tall.thumb.0, [10, 40]);
     }
 
-    /// Puts a stored picture back on the real clipboard the way clicking its row does, and reads it again.
-    /// Run it by hand: `cargo test --bin camel clipboard_round_trip -- --ignored`
+    /// Uses the real clipboard: `cargo test --bin camel clipboard_round_trip -- --ignored`
     #[test]
     #[ignore = "writes to the real clipboard"]
     fn clipboard_round_trip() {

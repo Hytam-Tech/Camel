@@ -1,6 +1,4 @@
-//! The dock's own panels, one open at a time above the status cluster: calendar, Camel's notices, sound, Wi-Fi and
-//! Bluetooth, the state of the PC, and the other programs' tray icons. What a panel needs (a mixer, the Wi-Fi list, the
-//! tray) is started when it opens and dropped when it closes.
+//! The dock's own panels, one open at a time above the status cluster.
 
 use super::*;
 use crate::app::pages::clock::month_grid;
@@ -17,11 +15,10 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-/// Room above the bar for the tallest panel, in rems, and the most a panel takes of it: its lists scroll past their share.
+/// Room above the bar for the tallest panel, in rems.
 pub(super) const ROOM: f32 = 31.5;
 const PANEL_H: f32 = 30.0;
 const PANEL_W: f32 = 20.0;
-/// Notices kept; older ones are dropped.
 const MAX_NOTICES: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,7 +31,6 @@ pub(super) enum Flyout {
     Tray,
 }
 
-/// What the system panel shows, from the monitor the notch already has. The drives and rates are read while it is open.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Info {
     pub(crate) battery: Option<(u8, bool)>,
@@ -51,7 +47,7 @@ pub(crate) struct Info {
 
 static WANTS_INFO: AtomicBool = AtomicBool::new(false);
 
-/// Whether the system panel is open, so the notch only does the costlier reads then.
+/// The costlier readings are only taken while the system panel is open.
 pub(crate) fn wants_info() -> bool {
     WANTS_INFO.load(Ordering::Relaxed)
 }
@@ -86,7 +82,6 @@ struct Notice {
     at: chrono::DateTime<Local>,
 }
 
-/// Where a click on a notice leads.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Source {
     Page(Tab),
@@ -94,7 +89,6 @@ enum Source {
     Downloads,
 }
 
-/// Where a notice came from, told by its icon and, where several places share one, by its words.
 fn source(icon: ToastIcon, title: &str, body: &str) -> Source {
     match icon {
         ToastIcon::Download => Source::Downloads,
@@ -113,18 +107,15 @@ fn source(icon: ToastIcon, title: &str, body: &str) -> Source {
     }
 }
 
-/// Pages a click on a notice asked for, for the notch to open.
 static PAGES: Mutex<Vec<Tab>> = Mutex::new(Vec::new());
 
 pub(in crate::app) fn take_page() -> Option<Tab> {
     PAGES.lock().unwrap_or_else(PoisonError::into_inner).drain(..).next_back()
 }
 
-/// Camel's notices since it started. In memory only.
 static NOTICES: Mutex<Log<Notice>> = Mutex::new(Log::new());
 
-/// Keeps a toast for the notification panel. Key presses and copied text are left out: they would push out what matters,
-/// and copied text must not outlive the clipboard history the user can clear or switch off.
+/// Copied text is left out: it must not outlive the clipboard history the user can clear.
 pub(in crate::app) fn record(icon: ToastIcon, title: &str, body: &str) {
     if matches!(icon, ToastIcon::Keyboard | ToastIcon::Clipboard) {
         return;
@@ -133,20 +124,19 @@ pub(in crate::app) fn record(icon: ToastIcon, title: &str, body: &str) {
     NOTICES.lock().unwrap_or_else(PoisonError::into_inner).push(notice);
 }
 
-/// The panels' part of the dock's state.
 pub(super) struct Panels {
     pub(super) open: Option<Flyout>,
-    /// Where the open panel was painted; empty until it has been.
+    /// Empty until the open panel has been painted.
     pub(super) rect: Rc<Cell<Bounds<Pixels>>>,
     pub(super) focus: FocusHandle,
-    /// The window in front when last looked: another one coming forward closes the panel.
+    /// Another window coming forward closes the panel.
     front: isize,
     pub(super) unread: usize,
-    /// The first of the month the calendar shows, and the weekday its rows start on (Monday = 0).
+    /// The first of the month shown, and the weekday its rows start on (Monday = 0).
     month: NaiveDate,
     week_start: u32,
     mixer: Option<mixer::Mixer>,
-    /// Name of each output, and whether it is the default one.
+    /// Name, and whether it is the default one.
     outputs: Vec<(String, bool)>,
     /// A slider per app name, and the master's under `None`.
     sliders: Vec<(Option<String>, Entity<SliderState>, Subscription)>,
@@ -156,7 +146,6 @@ pub(super) struct Panels {
     networks: Option<wifi::Snapshot>,
     radios: Option<radios::Radios>,
     radio: radios::Snapshot,
-    /// The tray icons and their pictures as last drawn, and which revision of them that is.
     tray: Vec<(tray::Icon, Option<Arc<RenderImage>>)>,
     tray_seen: u64,
 }
@@ -185,8 +174,7 @@ impl Panels {
     }
 }
 
-/// The month as six weeks of seven days, so the panel keeps its height from month to month. `first` is the weekday of the
-/// 1st and `week_start` the one the rows begin with, both Monday = 0.
+/// Always six weeks, so the panel keeps its height. `first` is the weekday of the 1st, `week_start` that of the rows; Monday = 0.
 fn month_cells(first: u32, days: u32, week_start: u32) -> [Option<u32>; 42] {
     let lead = (first + 7 - week_start % 7) % 7;
     std::array::from_fn(|i| (i as u32 + 1).checked_sub(lead).filter(|d| (1..=days).contains(d)))
@@ -244,7 +232,7 @@ impl DockView {
         }
     }
 
-    /// Only for input handlers: bringing the window forward from elsewhere would re-enter GPUI while it is borrowed.
+    /// Only for input handlers: anywhere else, bringing the window forward re-enters GPUI while it is borrowed.
     fn open_flyout(&mut self, which: Flyout, window: &mut Window, cx: &mut Context<Self>) {
         // DWM would draw the live previews over the panel
         self.close_preview();
@@ -264,14 +252,13 @@ impl DockView {
             Flyout::System => WANTS_INFO.store(true, Ordering::Relaxed),
             Flyout::Tray => drop(self.read_tray(window)),
         }
-        // the keyboard comes along, for Escape. Not GPUI's `activate_window`, which types a key to get its way
+        // for Escape; GPUI's `activate_window` types a key to get its way
         window.focus(&self.panels.focus, cx);
         taskbar::bring_front(self.hwnd);
         self.panels.front = taskbar::front();
         cx.notify();
     }
 
-    /// Closes the panel and stops what it was reading.
     pub(super) fn close_flyout(&mut self) {
         let p = &mut self.panels;
         p.open = None;
@@ -284,7 +271,7 @@ impl DockView {
         WANTS_INFO.store(false, Ordering::Relaxed);
     }
 
-    /// Closes the panel at the user's request, and gives the keyboard back to the window they were in.
+    /// Also gives the keyboard back to the window the user was in.
     pub(super) fn dismiss_flyout(&mut self, cx: &mut Context<Self>) {
         self.close_flyout();
         if taskbar::front() == self.hwnd {
@@ -293,9 +280,9 @@ impl DockView {
         cx.notify();
     }
 
-    /// Follows the open panel's data, and closes it once another window comes forward. Returns whether to draw again.
+    /// Returns whether to draw again.
     pub(super) fn tick_flyout(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // started with the dock, so their state is known when the panel opens; they only look again while it is
+        // started with the dock, so their state is known when the panel opens
         self.panels.radios.get_or_insert_with(radios::Radios::spawn);
         let open = self.panels.open;
         let mut changed = false;
@@ -332,13 +319,12 @@ impl DockView {
                 (p.networks, p.radio) = (networks, radio);
             }
             Flyout::Tray => changed |= self.read_tray(window),
-            // these come with the feed and the clock
             Flyout::Calendar | Flyout::Notices | Flyout::System => {}
         }
         changed
     }
 
-    /// Takes over the tray icons if they changed. Returns whether they did.
+    /// Returns whether the icons changed.
     fn read_tray(&mut self, window: &mut Window) -> bool {
         let p = &mut self.panels;
         let Some((revision, icons)) = tray::icons_after(p.tray_seen) else { return false };
@@ -346,19 +332,17 @@ impl DockView {
         let side = (16.0 * window.scale_factor()).round() as u32;
         let mut old = std::mem::take(&mut p.tray);
         for icon in icons {
-            // most icons stay as they are when one of them changes
             let kept = old.iter().position(|(o, _)| o.image == icon.image).map(|i| old.swap_remove(i).1);
             let image = kept.unwrap_or_else(|| render_image(icon.image.clone()?, side));
             p.tray.push((icon, image));
         }
-        // an animated icon is a new picture every time, and GPUI keeps each one until it is told
+        // an animated icon is a new picture every time, and GPUI keeps each one until told
         for image in old.into_iter().filter_map(|(_, image)| image) {
             let _ = window.drop_image(image);
         }
         true
     }
 
-    /// Reads the outputs and the apps that play, and moves the sliders to where they are.
     fn read_sound(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let default = system::audio_output().map(|(id, _)| id);
         let p = &mut self.panels;
@@ -396,7 +380,7 @@ impl DockView {
         }
     }
 
-    /// Name, level and mute of each app that plays; one with several sessions is one app, as in the mixer page.
+    /// Name, level and mute; an app with several sessions is listed once.
     fn playing_apps(&self) -> Vec<(String, f32, bool)> {
         let Some(m) = &self.panels.mixer else { return Vec::new() };
         let all: Vec<usize> = (0..m.apps.len()).collect();
@@ -404,7 +388,6 @@ impl DockView {
         one.into_iter().map(|i| (m.apps[i].name.clone(), m.apps[i].level, m.apps[i].muted)).collect()
     }
 
-    /// Runs `act` on every session of the app called `name`.
     fn with_app(&mut self, name: &str, act: impl Fn(&mut mixer::Mixer, usize)) {
         let Some(m) = &mut self.panels.mixer else { return };
         for i in 0..m.apps.len() {
@@ -414,7 +397,7 @@ impl DockView {
         }
     }
 
-    /// A slider was moved: the app's, or the master's for `None`.
+    /// `None` is the master slider.
     fn slide(&mut self, app: Option<&str>, level: f32) {
         self.panels.slid = Instant::now();
         match app {
@@ -441,7 +424,6 @@ impl DockView {
             Flyout::System => self.system(c),
             Flyout::Tray => self.tray(c, cx),
         };
-        // lined up with the end of the bar, where the status cluster is
         let (bar, view) = (self.bar.get(), window.viewport_size());
         let right = view.width - (bar.origin.x + bar.size.width);
         let bottom = view.height - bar.origin.y + px(f32::from(window.rem_size()) * 0.5);
@@ -569,7 +551,6 @@ impl DockView {
             }
             Source::Downloads => {
                 self.dismiss_flyout(cx);
-                // Explorer answers in its own time
                 std::thread::spawn(|| crate::platform::open_unelevated("shell:Downloads".as_ref(), ""));
             }
         }
@@ -797,7 +778,10 @@ impl DockView {
                 .flex_wrap()
                 .gap_1()
                 .children(icons.iter().enumerate().map(|(i, (icon, image))| {
-                    let tip = if icon.tip.is_empty() { "Unnamed icon".to_owned() } else { icon.tip.clone() };
+                    let mut tip = if icon.tip.is_empty() { "Unnamed icon".to_owned() } else { icon.tip.clone() };
+                    if icon.off_limits() {
+                        tip += " (runs as administrator, does not respond here)";
+                    }
                     let left = icon.clone();
                     Button::new(("dock-tray", i))
                         .ghost()
@@ -818,21 +802,14 @@ impl DockView {
         v_flex().gap_2().child(heading("Tray icons")).child(body).into_any_element()
     }
 
-    /// Right-click on a tray icon: open it, show the program's own menu as the taskbar would, or end it.
     fn tray_menu(&self, icon: tray::Icon, cx: &mut Context<Self>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let menu_open = self.menu_open.clone();
         let view = cx.entity().downgrade();
         move |mut menu, _, mcx| {
-            menu_open.set(true);
-            let (closed, view) = (menu_open.clone(), view.clone());
-            mcx.subscribe_self(move |_, _: &DismissEvent, cx| {
-                closed.set(false);
-                let view = view.clone();
-                cx.defer(move |cx| {
-                    let _ = view.update(cx, |_, cx| cx.notify());
-                });
-            })
-            .detach();
+            menu_open.track(&view, mcx);
+            if icon.off_limits() {
+                return menu.label("Runs as administrator: Camel does not control it");
+            }
             let (open, own) = (icon.clone(), icon.clone());
             menu = menu
                 .item(PopupMenuItem::new("Open").icon(Icon::new(Glyph::AppWindow)).on_click(move |_, _, _| tray::click(&open, tray::Press::Double)))
@@ -845,12 +822,10 @@ impl DockView {
         }
     }
 
-    /// A button of the status cluster that opens a panel, lit while it is open.
     pub(super) fn panel_button(&self, button: Button, which: Flyout, cx: &mut Context<Self>) -> Button {
         button.selected(self.panels.open == Some(which)).on_click(cx.listener(move |v, _, window, cx| v.toggle_flyout(which, window, cx)))
     }
 
-    /// The bell, with the number of notices not seen yet.
     pub(super) fn bell(&self, c: Colors, slot: f32, cx: &mut Context<Self>) -> AnyElement {
         let tip = match self.panels.unread {
             0 => "Notifications".to_owned(),
@@ -871,12 +846,10 @@ fn caption(c: Colors, text: &'static str) -> gpui_kit::Div {
     div().mt_1().text_xs().text_color(c.muted).child(text)
 }
 
-/// A sentence in place of a list that has nothing to show.
 fn note(c: Colors, text: impl Into<SharedString>) -> gpui_kit::Div {
     div().text_color(c.muted).child(text.into())
 }
 
-/// Rows that scroll once they are taller than the panel has room for.
 fn list(id: &'static str, rows: impl IntoIterator<Item = impl IntoElement>) -> gpui_kit::Stateful<gpui_kit::Div> {
     v_flex().id(id).gap_2().max_h(rems(14.0)).overflow_y_scroll().children(rows)
 }

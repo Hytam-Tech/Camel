@@ -1,9 +1,4 @@
-//! Claude Code sessions on this PC. Claude Code writes every session as a JSON-lines transcript under
-//! `~/.claude/projects/<project>/<session>.jsonl`. This reads only the end of the recently changed ones and works out
-//! whether a session is working, waits for you, or is done. Nothing is installed into Claude Code and nothing leaves the PC.
-//!
-//! The state is a guess from the last transcript entry and how long ago the file changed: the transcript does not say
-//! whether a tool is waiting for your approval or just runs for a long time.
+//! Claude Code sessions, guessed from the end of their transcripts: working, waiting for you, or done.
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -13,20 +8,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-/// Sessions untouched for longer than this are not listed.
 const RECENT: u64 = 2 * 3600;
-/// How much of the end of a transcript is read. One line can hold a whole file or an image, so this is generous.
+/// One line can hold a whole file or an image, so this is generous.
 const TAIL_BYTES: u64 = 256 * 1024;
-/// A tool call that has been quiet this long is probably waiting for you (or runs a long job).
+/// Quiet this long, a tool call probably waits for approval (or runs a long job).
 const TOOL_QUIET: u64 = 15;
-/// A prompt or tool result with no answer yet: the model is still thinking this long.
+/// Without an answer yet, the model is still thinking this long.
 const THINKING: u64 = 90;
 const MAX_SESSIONS: usize = 5;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
     Working,
-    /// Probably waits for you to approve a tool.
     Waiting,
     Done,
 }
@@ -35,18 +28,16 @@ pub enum Status {
 pub struct Session {
     pub id: String,
     pub project: String,
-    /// The folder the session works in, when the transcript names one that still exists.
+    /// None when the folder no longer exists.
     pub folder: Option<PathBuf>,
     pub title: String,
     pub status: Status,
-    /// Seconds since the transcript last changed.
+    /// Seconds since the transcript changed.
     pub age: u64,
 }
 
-/// What the last message in a transcript says.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Last {
-    /// The assistant finished its turn.
     EndTurn,
     /// The assistant called a tool that has no result yet.
     ToolUse,
@@ -64,7 +55,6 @@ struct Tail {
     title: Option<String>,
 }
 
-/// Reads the end of a transcript: the last message, the folder the session runs in and its title.
 fn parse_tail(text: &str) -> Tail {
     let (mut last, mut cwd, mut title) = (Last::Unknown, None, None);
     for line in text.lines().rev() {
@@ -106,7 +96,7 @@ fn status(last: Last, age: u64) -> Option<Status> {
     })
 }
 
-/// The last folder of a path from either kind of separator: "D:\\Project\\Camel" is "Camel".
+/// "D:\\Project\\Camel" is "Camel".
 fn project_name(cwd: &str) -> String {
     cwd.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().filter(|s| !s.is_empty()).unwrap_or("Claude Code").to_owned()
 }
@@ -120,7 +110,7 @@ fn read_tail(path: &Path) -> Option<String> {
     f.take(TAIL_BYTES).read_to_end(&mut bytes).ok()?;
     let mut text = String::from_utf8_lossy(&bytes).into_owned();
     if start > 0 {
-        // the cut is in the middle of a line: drop that line
+        // the cut is in the middle of a line
         text = text.split_once('\n').map(|(_, rest)| rest.to_owned()).unwrap_or_default();
     }
     Some(text)
@@ -130,7 +120,7 @@ fn projects_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude").join("projects"))
 }
 
-/// The recently changed transcripts, newest first, with the seconds since each changed.
+/// Newest first, with the seconds since each changed.
 fn recent_files(root: &Path) -> Vec<(PathBuf, u64)> {
     let now = SystemTime::now();
     let mut out = Vec::new();
@@ -153,7 +143,7 @@ fn recent_files(root: &Path) -> Vec<(PathBuf, u64)> {
     out
 }
 
-/// A parsed tail is kept until the file changes, so an idle session costs no reading.
+/// Kept until the file changes, so an idle session costs no reading.
 type Cache = HashMap<PathBuf, (u64, Tail)>;
 
 fn scan(root: &Path, cache: &mut Cache) -> Vec<Session> {
@@ -185,8 +175,8 @@ fn scan(root: &Path, cache: &mut Cache) -> Vec<Session> {
 pub struct Service {
     state: Arc<Mutex<Vec<Session>>>,
     tokens: Arc<Mutex<crate::tokens::Tokens>>,
+    activity: crate::activity::Shared,
     enabled: Arc<AtomicBool>,
-    /// Claude Code is installed on this PC, so the page has something to show.
     pub installed: bool,
 }
 
@@ -212,22 +202,26 @@ impl Service {
                 }
             });
         }
-        Self { state, tokens, enabled: flag, installed }
+        Self { state, tokens, activity: crate::activity::spawn(flag.clone()), enabled: flag, installed }
     }
 
     pub fn set_enabled(&self, on: bool) {
         self.enabled.store(on, Ordering::Relaxed);
     }
 
-    /// What deserves a glance in the closed notch: a session that waits for you, else one that works.
+    /// A session that waits for you, else one that works.
     pub fn attention(&self) -> Option<Status> {
         let list = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         [Status::Waiting, Status::Working].into_iter().find(|w| list.iter().any(|s| s.status == *w))
     }
 
-    /// What Claude Code used today, in tokens.
     pub fn tokens(&self) -> crate::tokens::Tokens {
         *self.tokens.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `None` while the first scan runs.
+    pub fn activity(&self) -> Option<Arc<crate::activity::History>> {
+        self.activity.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     pub fn sessions(&self) -> Vec<Session> {

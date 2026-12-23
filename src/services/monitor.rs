@@ -17,7 +17,7 @@ const GIB: f32 = 1024.0 * 1024.0 * 1024.0;
 pub struct Stats {
     pub cpu: f32,
     pub ram: f32,
-    /// Memory in use and in total, in GiB.
+    /// Used and total, in GiB.
     pub ram_gb: (f32, f32),
     pub cpu_hist: VecDeque<f32>,
     pub ram_hist: VecDeque<f32>,
@@ -27,22 +27,20 @@ pub struct Stats {
     pub cam: bool,
 }
 
-/// What the Stats page shows besides CPU and memory. It is only read while that page is open, since listing every process
-/// and every network adapter costs more than the cheap numbers above.
+/// Read only while a page shows it: listing processes and adapters is expensive.
 #[derive(Default)]
 pub struct Detail {
-    /// Bytes per second over the network and on the disks.
+    /// Bytes per second.
     pub net_down: f64,
     pub net_up: f64,
     pub disk: f64,
     pub net_hist: VecDeque<f32>,
     pub disk_hist: VecDeque<f32>,
-    /// The busiest programs, as (name, share of the whole CPU in percent), busiest first.
+    /// (name, percent of the whole CPU), busiest first.
     pub top: Vec<(String, f32)>,
-    /// Each drive with its used and total size, in GiB.
+    /// Used and total, in GiB.
     pub drives: Vec<(String, f32, f32)>,
-    /// The rates are of the last seconds. After a pause the first reading only starts the measurement: its rates are an
-    /// average over the whole pause.
+    /// False for the first reading after a pause: its rates are an average over the whole pause.
     pub current: bool,
 }
 
@@ -57,7 +55,6 @@ pub struct Monitor {
     ticks: u32,
 }
 
-/// Appends `v`, dropping the oldest sample past `HISTORY`.
 fn push(hist: &mut VecDeque<f32>, v: f32) {
     if hist.len() >= HISTORY {
         hist.pop_front();
@@ -90,8 +87,7 @@ impl Monitor {
         }
     }
 
-    /// Reads the network, the disks and the busiest programs, at most once a second. Call it while the Stats page or the
-    /// dock's system panel is open; only the first shows the programs, by far the slowest part.
+    /// At most once a second. `programs` is by far the slowest part.
     pub fn refresh_detail(&mut self, programs: bool) {
         let dt = self.detail_at.elapsed().as_secs_f64();
         if dt < 1.0 {
@@ -138,8 +134,7 @@ impl Monitor {
         self.detail.top = procs;
     }
 
-    /// Returns true when the 1 Hz refresh actually ran. The registry walk behind the mic/camera dots is
-    /// the priciest part, so it runs every 2 s and only while `privacy` is on.
+    /// Returns whether the 1 Hz refresh ran. The registry walk for the mic and camera dots is slow, so every 2 s.
     pub fn refresh(&mut self, privacy: bool) -> bool {
         if self.at.elapsed() < Duration::from_secs(1) {
             return false;
@@ -173,7 +168,7 @@ impl Monitor {
     }
 }
 
-/// Windows records capability use per app; a start time with no stop time means "in use right now".
+/// A start time with no stop time means "in use right now".
 fn capability_in_use(kind: &str) -> bool {
     let path = format!(r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{kind}");
     let Ok(root) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(&path) else {
@@ -186,14 +181,13 @@ fn capability_in_use(kind: &str) -> bool {
     })
 }
 
-/// Drops cold pages (GPU driver, startup allocations) from the working set. They fault back in on use.
+/// Drops cold pages from the working set; they fault back in on use.
 pub fn trim_memory() {
     use windows::Win32::System::{ProcessStatus::EmptyWorkingSet, Threading::GetCurrentProcess};
     let _ = unsafe { EmptyWorkingSet(GetCurrentProcess()) };
 }
 
-/// Keeps the screen and the system awake until switched off. The state belongs to the calling thread, so this must be
-/// called from the UI thread, which lives as long as Camel does; it ends with the process.
+/// The state belongs to the calling thread, so call it from the UI thread.
 pub fn set_awake(on: bool) {
     use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
     let _ = unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS }) };
@@ -205,26 +199,24 @@ pub fn clipboard_seq() -> u32 {
 
 pub enum Clip {
     Text(String),
-    /// The source app asked clipboard managers to ignore it or to keep it out of the history (password managers do).
-    /// Not read, not stored.
+    /// The source app (a password manager) asked to keep it out of the history. Not read, not stored.
     Hidden,
-    /// A picture, as RGBA pixels.
+    /// RGBA pixels.
     Image {
         w: usize,
         h: usize,
         rgba: Vec<u8>,
     },
-    /// Files, or anything else that is not text or a picture.
+    /// Neither text nor a picture.
     Other,
 }
 
-/// Whether the source app set `CanIncludeInClipboardHistory` to 0. When the value is there but cannot be read, the
-/// answer is yes: better to miss an item than to keep one that was not meant to be kept.
+/// `CanIncludeInClipboardHistory` is 0, or cannot be read: better to miss an item than to keep it.
 fn kept_out_of_history() -> bool {
     use windows::Win32::Foundation::HGLOBAL;
     use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW};
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-    // SAFETY: the clipboard is open while its memory is read, the size is checked first, and both are released again.
+    // SAFETY: the clipboard is open while its memory is read, the size is checked first, and both are released.
     unsafe {
         let format = RegisterClipboardFormatW(windows::core::w!("CanIncludeInClipboardHistory"));
         if format == 0 || IsClipboardFormatAvailable(format).is_err() {
@@ -261,7 +253,7 @@ pub fn read_clipboard() -> Clip {
         return Clip::Text(t);
     }
     match cb.get_image() {
-        // check the size before copying: a huge picture would otherwise allocate gigabytes and abort the app
+        // before copying: a huge picture would allocate gigabytes
         Ok(img) if (img.width as u64) * (img.height as u64) > crate::clipboard::MAX_PIXELS => Clip::Other,
         Ok(img) => Clip::Image { w: img.width, h: img.height, rgba: img.bytes.into_owned() },
         Err(_) => Clip::Other,
@@ -274,15 +266,13 @@ pub fn beep() {
     let _ = unsafe { MessageBeep(MB_ICONASTERISK) };
 }
 
-/// A full-screen app is running. The Windows notification state alone is too eager (it reports "busy" for long
-/// stretches with nothing full-screen, and around Alt+Tab), so it must also be confirmed by the foreground window
-/// really covering its whole monitor.
+/// Windows' notification state reports "busy" too eagerly, so the window in front must cover its monitor too.
 pub fn fullscreen_app() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| matches!(s, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE))
         && foreground_covers_monitor()
 }
 
-/// Window classes that fill the screen without being a full-screen app: desktop, taskbar, Alt+Tab, Task View.
+/// Fill the screen without being a full-screen app: desktop, taskbar, Alt+Tab, Task View.
 const SHELL_CLASSES: [&str; 9] = [
     "Progman",
     "WorkerW",
@@ -319,7 +309,7 @@ fn foreground_covers_monitor() -> bool {
     }
 }
 
-/// Re-asserts topmost: Windows can demote a topmost window after full-screen apps, UAC prompts and Alt+Tab.
+/// Windows can demote a topmost window after full-screen apps, UAC prompts and Alt+Tab.
 pub fn keep_on_top() {
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
     if let Ok(hwnd) = unsafe { FindWindowW(None, windows::core::w!("Camel")) } {
@@ -333,7 +323,7 @@ mod tests {
 
     #[test]
     fn foreground_check_does_not_panic() {
-        // the answer depends on what is on screen; this only proves the Win32 calls are wired correctly
+        // only proves the calls are wired
         let _ = super::foreground_covers_monitor();
         let _ = super::fullscreen_app();
     }

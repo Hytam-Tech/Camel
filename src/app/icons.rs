@@ -2,10 +2,10 @@
 
 use crate::gui::{self as egui, Color32, FontFamily, FontId, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
-// macOS dark system palette. GRAY / DIM are secondary / tertiary label.
+// macOS dark system palette; GRAY and DIM are the secondary and tertiary label
 pub const GRAY: Color32 = Color32::from_gray(152);
 pub const DIM: Color32 = Color32::from_gray(99);
-/// The accent colours the user can pick in Settings, as (name, colour); the first is the macOS blue Camel started with.
+/// (name, colour); the first is the default.
 pub const ACCENTS: [(&str, Color32); 8] = [
     ("Blue", Color32::from_rgb(10, 132, 255)),
     ("Purple", Color32::from_rgb(191, 90, 242)),
@@ -18,7 +18,6 @@ pub const ACCENTS: [(&str, Color32); 8] = [
 ];
 static ACCENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// The accent colour in use: lit tiles, the selected Spotlight row, the CPU graph.
 pub fn accent_color() -> Color32 {
     ACCENTS[ACCENT.load(std::sync::atomic::Ordering::Relaxed).min(ACCENTS.len() - 1)].1
 }
@@ -30,12 +29,11 @@ pub const GREEN: Color32 = Color32::from_rgb(48, 209, 88);
 pub const ORANGE: Color32 = Color32::from_rgb(255, 159, 10);
 pub const RED: Color32 = Color32::from_rgb(255, 69, 58);
 
-/// White at `a`/255 opacity, the macOS "fill" layers drawn over the black body.
+/// White at `a`/255 opacity.
 pub fn fill(a: u8) -> Color32 {
     Color32::from_white_alpha(a)
 }
 
-/// Rounded app-icon tile (corner radius 28% of the side, close to the macOS squircle).
 pub fn tile(p: &Painter, r: Rect, col: Color32) {
     p.rect_filled(r, r.width() * 0.28, col);
 }
@@ -52,8 +50,7 @@ pub fn fade(c: Color32, f: f32) -> Color32 {
     c.gamma_multiply(f)
 }
 
-// ---- icons: one drawing language (SF Symbols-like): 1.5 stroke, rounded corners, round caps, ~18 px box.
-// They are original drawings, not Apple's symbols (those may not leave Apple platforms).
+// ---- icons: original drawings, not Apple's symbols, which may not leave Apple platforms
 
 const W: f32 = 1.5;
 
@@ -61,7 +58,6 @@ fn at(c: Pos2, q: (f32, f32)) -> Pos2 {
     c + vec2(q.0, q.1)
 }
 
-/// Rounds every corner of a polygon / polyline with a quadratic curve of radius `r`.
 fn rpoly(pts: &[Pos2], r: f32, closed: bool) -> Vec<Pos2> {
     let n = pts.len();
     let mut out = Vec::new();
@@ -79,7 +75,6 @@ fn rpoly(pts: &[Pos2], r: f32, closed: bool) -> Vec<Pos2> {
     out
 }
 
-/// Stroked outline with rounded corners (closed) or a polyline with round caps (open).
 fn path(p: &Painter, c: Pos2, pts: &[(f32, f32)], r: f32, closed: bool, w: f32, col: Color32) {
     let v = rpoly(&pts.iter().map(|q| at(c, *q)).collect::<Vec<_>>(), r, closed);
     if closed {
@@ -96,7 +91,6 @@ fn seg(p: &Painter, c: Pos2, a: (f32, f32), b: (f32, f32), w: f32, col: Color32)
     path(p, c, &[a, b], 0.0, false, w, col);
 }
 
-/// Filled convex shape with rounded corners.
 fn solid(p: &Painter, c: Pos2, pts: &[(f32, f32)], r: f32, col: Color32) {
     p.add(Shape::convex_polygon(rpoly(&pts.iter().map(|q| at(c, *q)).collect::<Vec<_>>(), r, true), col, Stroke::NONE));
 }
@@ -115,14 +109,12 @@ fn bar(p: &Painter, c: Pos2, w: f32, h: f32, col: Color32) {
     p.rect_filled(Rect::from_center_size(c, vec2(w, h)), 2.0, col);
 }
 
-/// Icons are drawn at 16 px. Inside a button they keep one Fibonacci step (5 px) of padding above and below, never
-/// scaled below half size or above full size: a 24 px pill gets a 14 px icon.
+/// Scale for a 16 px icon in a button, with 5 px above and below: a 24 px pill gets a 14 px icon.
 pub fn icon_fit(container_h: f32) -> f32 {
     ((container_h - 10.0) / 16.0).clamp(0.5, 1.0)
 }
 
-/// Runs `draw` and scales whatever it painted by `s` about `c`: positions, radii and stroke widths together, so the
-/// icons keep their shape at any size without carrying a scale parameter.
+/// Runs `draw` and scales what it painted by `s` about `c`, stroke widths included.
 pub fn scaled(p: &Painter, c: Pos2, s: f32, draw: impl FnOnce()) {
     let start = p.len();
     draw();
@@ -152,7 +144,7 @@ pub fn icon_music(p: &Painter, c: Pos2, col: Color32) {
     music_note(p, c, col, 1.0);
 }
 
-/// Pair of notes under a thick beam, at `s` times the tab-bar size. Also the placeholder where cover art would be.
+/// Also the placeholder where cover art would be.
 pub fn music_note(p: &Painter, c: Pos2, col: Color32, s: f32) {
     let q = |x: f32, y: f32| at(c, (x * s, y * s));
     p.circle_filled(q(-4.6, 4.8), 2.6 * s, col);
@@ -250,8 +242,7 @@ pub fn icon_sun(p: &Painter, c: Pos2, col: Color32) {
     }
 }
 
-/// A closed hand, the "grab" cursor Windows does not have. `c` is the middle of the fist; `edge` outlines it so it shows on
-/// any background.
+/// The "grab" cursor Windows does not have; `edge` outlines it so it shows on any background.
 pub fn icon_grab(p: &Painter, c: Pos2, fill: Color32, edge: Color32) {
     let knuckles = [-5.4f32, -1.8, 1.8, 5.4];
     for (grow, col) in [(1.1, edge), (0.0, fill)] {
@@ -333,7 +324,6 @@ pub fn icon_cloud(p: &Painter, c: Pos2, col: Color32) {
     path(p, c, &[(-7.5, 4.5), (-7.5, 0.5), (-4.5, -1.5), (-3.0, -5.0), (1.0, -6.5), (4.5, -4.0), (5.5, -1.5), (7.8, 0.0), (7.8, 4.5)], 2.5, true, W, col);
 }
 
-/// A small battery with the charge drawn inside; green while charging, red when low.
 pub fn battery_gauge(p: &Painter, left_center: Pos2, pct: u8, charging: bool, f: f32) {
     let body = Rect::from_min_size(left_center - vec2(0.0, 5.5), vec2(22.0, 11.0));
     let edge = fade(Color32::from_gray(160), f);
@@ -350,7 +340,6 @@ pub fn battery_gauge(p: &Painter, left_center: Pos2, pct: u8, charging: bool, f:
     p.rect_filled(Rect::from_min_size(inner.min, vec2(inner.width() * pct as f32 / 100.0, inner.height())), 1.5, fade(level, f));
 }
 
-/// A heartbeat line, for the performance page.
 pub fn icon_pulse(p: &Painter, c: Pos2, col: Color32) {
     path(p, c, &[(-7.5, 1.0), (-3.5, 1.0), (-1.5, -5.5), (1.5, 6.0), (3.5, 1.0), (7.5, 1.0)], 0.8, false, W, col);
 }
@@ -372,7 +361,6 @@ pub fn icon_calc(p: &Painter, c: Pos2, col: Color32) {
     }
 }
 
-/// Equalizer bars, driven by time while playing.
 pub fn equalizer(p: &Painter, center: Pos2, bars: usize, playing: bool, time: f32, color: Color32, max_h: f32) {
     for i in 0..bars {
         let h = if playing { 3.0 + (max_h - 3.0) * (0.5 + 0.5 * (time * (5.0 + i as f32 * 1.9) + i as f32 * 2.3).sin()) } else { 3.0 };
@@ -381,7 +369,7 @@ pub fn equalizer(p: &Painter, center: Pos2, bars: usize, playing: bool, time: f3
     }
 }
 
-/// Text that scrolls sideways when wider than `max_w`.
+/// Scrolls sideways when wider than `max_w`.
 pub fn marquee(p: &Painter, pos: Pos2, max_w: f32, text: &str, font: FontId, col: Color32, time: f32) {
     let clip = Rect::from_min_size(pos, vec2(max_w, font.size * 1.5));
     let p = p.with_clip_rect(clip.intersect(p.clip_rect()));
@@ -391,7 +379,6 @@ pub fn marquee(p: &Painter, pos: Pos2, max_w: f32, text: &str, font: FontId, col
         p.galley(pos, galley, col);
         return;
     }
-    // pause at the start, then glide one full cycle
     let gap = 36.0;
     let cycle = (w + gap) / 32.0;
     let ph = (time % (cycle + 1.5) - 1.5).max(0.0);
@@ -400,8 +387,7 @@ pub fn marquee(p: &Painter, pos: Pos2, max_w: f32, text: &str, font: FontId, col
     p.galley(pos - vec2(off - w - gap, 0.0), galley, col);
 }
 
-/// Vertical fader like the ones on a mixing desk: drag or click to set the level, 1.0 at the top. Returns the new
-/// value while the user is dragging or clicking. A disabled fader is only drawn.
+/// Returns the new value while the user drags or clicks. A disabled fader is only drawn.
 pub fn vslider(ui: &mut Ui, id: egui::Id, rect: Rect, value: f32, enabled: bool, f: f32) -> Option<f32> {
     let resp = enabled.then(|| ui.interact(rect.expand2(vec2(8.0, 6.0)), id, Sense::click_and_drag()));
     let new = resp
@@ -425,7 +411,7 @@ pub fn vslider(ui: &mut Ui, id: egui::Id, rect: Rect, value: f32, enabled: bool,
     new
 }
 
-/// iOS style switch. Returns true when clicked.
+/// Returns true when clicked.
 pub fn toggle(ui: &mut Ui, id: egui::Id, c: Pos2, on: bool, f: f32) -> bool {
     let rect = Rect::from_center_size(c, vec2(28.0, 16.0));
     let resp = ui.interact(rect.expand(3.0), id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -449,8 +435,7 @@ fn quad(a: Pos2, c: Pos2, b: Pos2, n: usize) -> Vec<Pos2> {
         .collect()
 }
 
-/// A notch: quadratic top corners flaring outward into the screen edge (the "ears",
-/// drawn outside `body`'s left and right edges) and quadratic bottom corners.
+/// The "ears" flare outward, outside `body`'s left and right edges.
 pub fn notch_shape(p: &Painter, body: Rect, ear: f32, bottom: f32) {
     let (l, r, t, b) = (body.left(), body.right(), body.top(), body.bottom());
     let bottom = bottom.min(body.height() / 2.0);
@@ -472,12 +457,11 @@ pub fn notch_shape(p: &Painter, body: Rect, ear: f32, bottom: f32) {
             m.add_triangle(0, i, i + 1);
         }
         p.add(Shape::mesh(m));
-        // hairline stroke antialiases the curved edge, meshes are not feathered
+        // antialiases the curved edge: meshes are not feathered
         p.add(Shape::line(curve, Stroke::new(1.0, Color32::BLACK)));
     }
 }
 
-/// Dashed rounded rectangle for drop zones.
 pub fn dashed_rrect(p: &Painter, r: Rect, rad: f32, stroke: Stroke) {
     let (l, t, rt, b) = (r.left(), r.top(), r.right(), r.bottom());
     let mut pts = vec![pos2(l + rad, t), pos2(rt - rad, t)];
@@ -491,12 +475,10 @@ pub fn dashed_rrect(p: &Painter, r: Rect, rad: f32, stroke: Stroke) {
     p.extend(Shape::dashed_line(&pts, stroke, 6.0, 5.0));
 }
 
-/// Soft radial glow, fading to transparent at `r`.
 pub fn glow(p: &Painter, c: Pos2, r: f32, col: Color32) {
     crate::gui::paint::glow_rings(p, c, r, col);
 }
 
-/// A thin progress ring: a faint track with `frac` of it drawn from the top, clockwise.
 pub fn ring(p: &Painter, c: Pos2, r: f32, frac: f32, col: Color32, track: Color32) {
     p.circle_stroke(c, r, Stroke::new(2.0, track));
     let frac = frac.clamp(0.0, 1.0);
@@ -513,20 +495,17 @@ pub fn ring(p: &Painter, c: Pos2, r: f32, frac: f32, col: Color32, track: Color3
     p.add(Shape::line(pts, Stroke::new(2.0, col)));
 }
 
-/// A terminal prompt: Claude Code and other agents that work in one.
 pub fn icon_agent(p: &Painter, c: Pos2, col: Color32) {
     path(p, c, &[(-6.5, -4.5), (-1.5, 0.0), (-6.5, 4.5)], 0.8, false, W, col);
     seg(p, c, (1.5, 5.0), (7.5, 5.0), W, col);
 }
 
-/// An arrow down onto a line: a download.
 pub fn icon_download(p: &Painter, c: Pos2, col: Color32) {
     seg(p, c, (0.0, -6.5), (0.0, 3.5), W, col);
     path(p, c, &[(-4.5, -0.5), (0.0, 4.0), (4.5, -0.5)], 0.8, false, W, col);
     seg(p, c, (-6.0, 7.0), (6.0, 7.0), W, col);
 }
 
-/// A square with a plus: something added to Camel.
 pub fn icon_plugin(p: &Painter, c: Pos2, col: Color32) {
     p.rect_stroke(Rect::from_center_size(c, vec2(13.5, 13.5)), 3.5, Stroke::new(W, col), StrokeKind::Inside);
     seg(p, c, (-3.0, 0.0), (3.0, 0.0), W, col);

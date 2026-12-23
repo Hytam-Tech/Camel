@@ -1,9 +1,4 @@
-//! The window and the frame loop.
-//!
-//! GPUI opens one borderless, transparent tool window (`WindowKind::PopUp`, which on Windows is `WS_EX_TOOLWINDOW`
-//! with no window style: no frame, no taskbar button, above the normal band). Everything Camel asks of the window
-//! afterwards — the size and position it springs to, hide, show, close, always-on-top — goes straight to Win32 on the
-//! window's own HWND, so one `SetWindowPos` moves and resizes together instead of tearing between two commands.
+//! The window and the frame loop; size, position and visibility go straight to Win32 on its HWND.
 
 use super::paint::Entry;
 use super::text::Fonts;
@@ -19,21 +14,20 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use windows::Win32::Foundation::HWND;
 
-/// What `Notch` does every frame. Same split eframe had: `logic` runs even while the window is hidden, `ui` draws.
+/// `logic` runs even while the window is hidden, `ui` draws.
 pub(crate) trait App: 'static {
     fn logic(&mut self, ctx: &Context);
     fn ui(&mut self, ui: &mut Ui);
 }
 
-/// The display scale, read once a frame so `Context::pixels_per_point` can stay a plain call.
+/// Read once a frame.
 static SCALE: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 
 pub(crate) fn scale_factor() -> f32 {
     f32::from_bits(SCALE.load(Ordering::Relaxed))
 }
 
-/// Mouse clicks, keys, scrolling and dropped files since the last frame. The handlers that fill it run between
-/// frames; the frame drains it into `InputState`.
+/// Input since the last frame, drained into `InputState`.
 #[derive(Default)]
 struct Pending {
     primary_clicked: bool,
@@ -44,8 +38,7 @@ struct Pending {
     press_origin: Option<Pos2>,
     scroll: Vec2,
     presses: Vec<Press>,
-    /// When a file drag was last seen over the window. It expires on its own, so a drag that leaves without
-    /// dropping stops holding the Shelf open.
+    /// Expires on its own, so a drag that leaves without dropping lets go of the Shelf.
     files_over: Option<std::time::Instant>,
     dropped: Vec<PathBuf>,
 }
@@ -67,7 +60,7 @@ impl Focusable for Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, _cx: &mut GpuiCx<Self>) -> impl IntoElement {
         let (app, ctx, pending) = (self.app.clone(), self.ctx.clone(), self.pending.clone());
-        // Taking focus is a state change, so asking for it on every render would notify this view forever.
+        // asking on every render would notify this view forever
         if !self.focused {
             self.focused = true;
             window.focus(&self.focus, _cx);
@@ -161,7 +154,7 @@ fn frame(
         vec2(f32::from(b.size.width), f32::from(b.size.height))
     });
 
-    // ---- input. `down`, `press_origin` and `files_over` carry across frames; everything else fires once.
+    // ---- input: `down`, `press_origin` and `files_over` carry across frames
     let mouse = pointer_in_window(window).unwrap_or_else(|| point(window.mouse_position()));
     let (clicks, scroll, presses, dropped, down, press_origin, files_over) = {
         let mut p = pending.borrow_mut();
@@ -204,22 +197,22 @@ fn frame(
     let (list, _) = ui.finish();
     render::paint(list, window, cx);
     paint_tooltip(ctx, screen, window, cx);
+    ctx.drop_unused_textures(window);
 
     // ---- what the frame asked the window for
     apply_commands(ctx, window, cx);
-    // Keeps the loop turning. GPUI rebuilds the whole scene every frame, so a frame cannot be skipped without
-    // erasing the window; this is GPUI's own mechanism for drawing continuously.
+    // keeps the loop turning: GPUI rebuilds the whole scene, so no frame can be skipped
     window.request_animation_frame();
 }
 
-/// The hover text two pages ask for, drawn last so it sits over the page.
+/// Drawn last, so it sits over the page.
 fn paint_tooltip(ctx: &Context, screen: Rect, window: &mut Window, cx: &mut gpui_kit::App) {
     let Some((at, text)) = ctx.0.tooltip.borrow_mut().take() else { return };
     let p = super::Painter::new(ctx.clone(), screen);
     let galley = p.layout_no_wrap(text, text::FontId::new(10.5, super::FontFamily::Proportional), ecolor::Color32::from_gray(230));
     let pad = vec2(6.0, 3.0);
     let size = galley.size() + pad * 2.0;
-    // below the pointer like egui's, flipped above only when it would fall off the bottom, and never off the sides
+    // below the pointer, above it when there is no room, and never off the sides
     let x = (at.x - size.x / 2.0).clamp(screen.left() + 2.0, (screen.right() - size.x - 2.0).max(screen.left() + 2.0));
     let below = at.y + 16.0;
     let y = if below + size.y <= screen.bottom() - 2.0 { below } else { (at.y - size.y - 10.0).max(screen.top() + 2.0) };
@@ -248,9 +241,7 @@ fn apply_commands(ctx: &Context, window: &mut Window, cx: &mut gpui_kit::App) {
             ViewportCommand::WindowLevel(level) => platform_level(hwnd, level == WindowLevel::AlwaysOnTop),
         }
     }
-    // The move is done here because GPUI cannot set a window's position; the size has to go through GPUI, because a
-    // bare SetWindowPos moves the window but leaves the renderer's surface at the old size and the open panel is
-    // then presented cut off at the closed width.
+    // the size has to go through GPUI: a bare SetWindowPos leaves the renderer's surface at the old size
     if let Some(at) = outer {
         platform_move(hwnd, at, scale_factor());
     }
@@ -267,7 +258,7 @@ pub(crate) fn hwnd(window: &Window) -> HWND {
     }
 }
 
-/// Moves the window, which is the one thing GPUI offers no way to do.
+/// GPUI cannot set a window's position.
 fn platform_move(hwnd: HWND, at: Pos2, scale: f32) {
     use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos};
     if hwnd.is_invalid() {
@@ -279,11 +270,7 @@ fn platform_move(hwnd: HWND, at: Pos2, scale: f32) {
     }
 }
 
-/// Counts the frames. `frame` is what turns the app's loop: each one asks for the next. That stops while the window is
-/// hidden, and it breaks when a paint arrives while GPUI is busy outside a frame (a COM call that waits lets messages in):
-/// GPUI then drops the request for the next frame. The timer in `run` sees the count stand still, turns the loop itself
-/// and asks for a frame, or a window hidden for a full-screen app would never come back and the dock, which is fed from
-/// the loop, would wait for its data.
+/// Stands still while the window is hidden or GPUI drops a frame request; the timer in `run` then turns the loop.
 static FRAMES: AtomicU32 = AtomicU32::new(0);
 
 fn platform_show(hwnd: HWND, show: bool) {
@@ -295,12 +282,7 @@ fn platform_show(hwnd: HWND, show: bool) {
     }
 }
 
-/// Where the pointer is inside the window, in logical pixels.
-///
-/// GPUI's own `mouse_position` is window-relative but only updated from mouse events, so it goes stale the moment
-/// the notch resizes or recentres under a pointer that is not moving: the next frame then reads the pointer as being
-/// somewhere it is not, the notch decides it is no longer hovered, and it shuts and reopens in a loop. Asking
-/// Windows for the screen position and subtracting the window's current origin is always right.
+/// GPUI's own `mouse_position` goes stale when the notch resizes under a still pointer, which made it open and shut in a loop.
 fn pointer_in_window(window: &Window) -> Option<Pos2> {
     use windows::Win32::Foundation::{POINT, RECT};
     use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
@@ -344,8 +326,7 @@ fn platform_level(hwnd: HWND, on_top: bool) {
     }
 }
 
-/// Opens the window and runs until it closes. `build` gets the context so the app can keep it.
-/// `then` opens the other windows once the app is running, and gets the UI face's family name.
+/// `then` opens the other windows once the app runs, and gets the UI face's family name.
 pub(crate) fn run(
     title: &'static str,
     start: Vec2,
@@ -354,7 +335,7 @@ pub(crate) fn run(
     then: impl FnOnce(&mut gpui_kit::App, SharedString) + 'static,
 ) {
     gpui_kit::application().with_assets(crate::app::dock_view::Assets).run(move |cx: &mut gpui_kit::App| {
-        // GPUI Kit first: the dock's components need it, and the notch does not mind it
+        // the dock's components need it
         gpui_kit::init(cx);
         let (regular, bold) = install_fonts(cx);
         let options = WindowOptions {
@@ -362,8 +343,7 @@ pub(crate) fn run(
             titlebar: None,
             focus: false,
             show: true,
-            // PopUp is WS_EX_TOOLWINDOW with no window style on Windows: no frame, no taskbar button, above the
-            // normal z-band, which is every one of the four things the old viewport builder asked for
+            // a tool window without frame or taskbar button, above the normal z-band
             kind: WindowKind::PopUp,
             is_movable: false,
             is_resizable: false,
@@ -374,7 +354,7 @@ pub(crate) fn run(
             window_min_size: None,
             window_decorations: None,
             tabbing_identifier: None,
-            // the springs and the lyrics scroll at the display rate even though the notch is rarely the active window
+            // full rate even though the notch is rarely the active window
             inactive_frame_interval: None,
             ..WindowOptions::default()
         };
@@ -382,16 +362,16 @@ pub(crate) fn run(
         let family = regular.clone();
         let opening = cx.open_window(options, move |window, cx| {
             ctx.set_fonts(Rc::new(Fonts::new(window.text_system().clone(), regular, bold)));
-            // GPUI's PopUp is a tool window but not a topmost one, so the z-band is set here either way
+            // a PopUp is not topmost by itself
             platform_level(hwnd(window), always_on_top);
             crate::platform::strip_window_frame(hwnd(window).0 as isize);
-            // GPUI's `show` does not put a PopUp on screen on Windows, and a hidden window is never painted
+            // GPUI's `show` does not put a PopUp on screen on Windows
             platform_show(hwnd(window), true);
-            // `monitor::keep_on_top` finds the window by this title; GPUI leaves a PopUp's text empty
+            // `monitor::keep_on_top` finds the window by this title
             platform_title(hwnd(window), title);
             let ctx2 = ctx.clone();
             cx.new(|cx| {
-                // While no frame runs, this keeps the app's logic (which decides to show the window again) turning.
+                // while no frame runs, this keeps the app's logic turning, or a hidden window would never come back
                 cx.spawn_in(window, async move |this, cx| {
                     let mut seen = 0;
                     loop {
@@ -430,8 +410,7 @@ pub(crate) fn run(
     });
 }
 
-/// Registers the UI face and reports the family names to shape with. SF Pro is used only when its files are next to
-/// the exe; Open Sans (OFL) is embedded and is the fallback.
+/// SF Pro only when its files are next to the exe, otherwise the embedded Open Sans (OFL).
 fn install_fonts(cx: &mut gpui_kit::App) -> (SharedString, SharedString) {
     let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default();
     let dirs = [exe.join("fonts"), exe.join("../../fonts"), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fonts")];
@@ -448,7 +427,7 @@ fn install_fonts(cx: &mut gpui_kit::App) -> (SharedString, SharedString) {
     let family: SharedString = match (installed, sf.0.is_some() && sf.1.is_some()) {
         (true, true) => "SF Pro Display".into(),
         (true, false) => "Open Sans".into(),
-        // nothing registered: let DirectWrite pick the system UI face rather than draw nothing
+        // nothing registered
         (false, _) => "Segoe UI".into(),
     };
     (family.clone(), family)

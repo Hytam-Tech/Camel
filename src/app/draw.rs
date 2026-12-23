@@ -10,7 +10,6 @@ impl Notch {
         self.art_tex.as_ref().map_or(Color32::from_gray(200), |a| a.2)
     }
 
-    /// Orange while focusing, green during a break.
     pub(crate) fn phase_color(&self) -> Color32 {
         if self.focus.phase() == crate::focus::Phase::Focus { ORANGE } else { GREEN }
     }
@@ -26,7 +25,6 @@ impl Notch {
         }
         let p = ui.painter().clone();
         let half = rect.width() / 2.0;
-        // the first row: cover, clock and equalizer; a lyric line gets a row of its own below
         let c = pos2(rect.center().x, rect.top() + PILL_H / 2.0);
         let art = Rect::from_center_size(pos2(c.x - half + 21.0, c.y), Vec2::splat(22.0));
         match &self.art_tex {
@@ -48,7 +46,7 @@ impl Notch {
         }
         let time = ui.input(|i| i.time) as f32;
         ui::equalizer(&p, pos2(c.x + half - 23.0, c.y), 4, m.playing, time, fade(self.accent(), a), 15.0);
-        // a Claude Code session that works breathes beside the equalizer; one that waits for you stays orange
+        // a working session breathes, one that waits for you stays orange
         if self.settings.agents
             && let Some(status) = self.agents.attention()
         {
@@ -59,11 +57,9 @@ impl Notch {
                     (self.accent(), 0.5 + 0.5 * (time * 4.0).sin().abs())
                 }
             };
-            // beside the download arrow, when there is one
             let slot = if self.downloads.active().is_empty() { 17.0 } else { 33.0 };
             p.circle_filled(pos2(c.x + half - 23.0 - slot, c.y), 3.0, fade(col, a * glow));
         }
-        // a download that is arriving: an arrow that bobs
         if self.settings.downloads && !self.downloads.active().is_empty() {
             p.ctx().request_repaint_after(Duration::from_millis(33));
             let at = pos2(c.x + half - 23.0 - 17.0, c.y + 1.2 * (time * 5.0).sin());
@@ -92,7 +88,7 @@ impl Notch {
                 let sun = pos2(left - 4.0, c.y);
                 ui::scaled(&p, sun, 0.6, || ui::icon_sun(&p, sun, fade(Color32::from_rgb(255, 214, 10), a)));
             }
-            // a ring beside the clock: the session while the timer runs, otherwise the battery
+            // the timer's session while it runs, otherwise the battery
             let ring = if running {
                 Some((self.focus.progress(Instant::now()), self.phase_color()))
             } else {
@@ -126,12 +122,9 @@ impl Notch {
         self.draw_lyric_row(&p, rect, m, a);
     }
 
-    /// While a song with synced lyrics plays, its current line is shown under the clock. The notch grows to fit the line;
-    /// a line wider than the notch wraps onto more rows and the notch grows taller. `lyric_w` and `lyric_h` tell the window
-    /// how big that is, 0 when there is no line.
+    /// `lyric_w` and `lyric_h` tell the window how big the line is, 0 when there is none.
     fn draw_lyric_row(&self, p: &egui::Painter, rect: Rect, m: &media::State, a: f32) {
         let shift = self.settings.lyric_offset(&m.track_key());
-        // a plugin may use the row while no lyric line is shown
         let lyric = m.lyric_line(shift).filter(|_| self.settings.lyrics).map(str::to_owned);
         let Some(line) = lyric.or_else(|| self.plugins.pill()) else {
             self.lyric_w.set(0.0);
@@ -139,13 +132,11 @@ impl Notch {
             return;
         };
         let line = crate::widgets::clean_text(&line);
-        // PLACEHOLDER: the colour is chosen when the galley is painted, so each line can fade by itself
+        // PLACEHOLDER: the colour is chosen when painted, so each line can fade by itself
         let white = Color32::PLACEHOLDER;
         let room = LYRIC_MAX_W - LYRIC_PAD;
         let galley = crate::widgets::wrap_centered(p, line.clone(), bold(12.5), white, room);
-        // The notch grows at once for a longer line. A shorter line shrinks it only after 1.5 s, and only when it is clearly
-        // smaller (24 px or a whole row), so alternating long and short lines do not make it breathe on every change. The
-        // spring then takes it to the new size smoothly.
+        // shrink only after 1.5 s and by a clear step, so alternating long and short lines do not make the notch breathe
         let need = (galley.size().x + LYRIC_PAD, galley.size().y + 8.0);
         let (hw, hh, since) = self.lyric_hold.get();
         let hold = if need.0 > hw || need.1 > hh {
@@ -158,9 +149,7 @@ impl Notch {
         self.lyric_hold.set(hold);
         self.lyric_w.set(hold.0);
         self.lyric_h.set(hold.1);
-        // The lines scroll like a reel: the old one leaves upwards while the new one comes in from below. The two are always
-        // one travel distance apart, and that is more than the taller of them, so they never touch. The text is clipped to the
-        // lyric row, so the old line slides away under the clock row instead of drawing over it.
+        // more than the taller line apart, so the old and the new one never touch
         let (t, before) = {
             let mut last = self.lyric_last.borrow_mut();
             if last.0 != line {
@@ -170,7 +159,6 @@ impl Notch {
         };
         let top = rect.top() + PILL_H - 2.0;
         let q = p.with_clip_rect(Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), rect.bottom())));
-        // ease in and out: the scroll starts and stops softly, with no jolt where the new line lands
         let ease = t * t * (3.0 - 2.0 * t);
         let old = (t < 1.0 && !before.is_empty()).then(|| crate::widgets::wrap_centered(p, before, bold(12.5), white, room));
         let travel = old.as_ref().map_or(0.0, |o| o.size().y).max(galley.size().y) + 4.0;
@@ -180,8 +168,7 @@ impl Notch {
         if let Some(old) = old {
             q.galley(pos2(rect.center().x - old.rect.center().x, top - travel * ease), old, fade(Color32::WHITE, (1.0 - ease) * a));
         }
-        // The text keeps its final layout while the notch springs to its size and is clipped by it. A longer line would be
-        // revealed bit by bit as the notch widens, so the line only fades in as far as the notch has grown to hold it.
+        // fade in only as far as the notch has grown, or a long line is revealed bit by bit
         let grown = (self.shape.width() / rect.width()).min(self.shape.height() / rect.height());
         let room_for_text = ((grown - 0.8) / 0.2).clamp(0.0, 1.0);
         if room_for_text < 1.0 {
@@ -191,7 +178,6 @@ impl Notch {
         q.galley(pos2(rect.center().x - galley.rect.center().x, top + travel * (1.0 - ease)), galley, fade(Color32::WHITE, fresh * a));
     }
 
-    /// Version number next to Quit. It turns into an Update button when a newer release was found.
     fn draw_version(&mut self, ui: &mut egui::Ui, right_center: egui::Pos2, a: f32) {
         let p = ui.painter().clone();
         let status = self.updater.status();
@@ -261,13 +247,10 @@ impl Notch {
         let o = rect.min;
         let time = ui.input(|i| i.time) as f32;
 
-        // The tab bar: four groups. A closed group is its first page's icon; the chosen group opens to show its pages and
-        // the page you are on shows its name.
         let names: Vec<_> = MAIN_TABS.iter().map(|t| p.layout_no_wrap(tab_name(*t).to_owned(), bold(11.0), Color32::WHITE)).collect();
         let speed = if self.reduce_motion { 0.0 } else { 0.18 };
         let chosen_group = group_of(self.tab);
         let group_ids: Vec<usize> = MAIN_TABS.iter().map(|t| group_of(*t).unwrap_or(0)).collect();
-        // each tab eases between hidden, icon and icon with name; a linear slide looks mechanical
         let ease_out = egui::emath::easing::cubic_out;
         let widths: Vec<f32> = MAIN_TABS
             .iter()
@@ -327,7 +310,6 @@ impl Notch {
                 p.with_clip_rect(r).galley(text_at, names[i].clone(), fade(accent_color(), a * open * open));
             }
             if resp.clicked() {
-                // a closed group returns to the page you last had open in it
                 self.tab = if in_open_group { *tab } else { self.group_last[g] };
             }
         }
@@ -391,7 +373,6 @@ impl Notch {
             }
         }
 
-        // page content fades in after a tab switch, starting in the frame of the click
         self.sync_tab();
         let ease = (self.tab_at.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
         let content = a * (0.3 + 0.7 * ease * (2.0 - ease));

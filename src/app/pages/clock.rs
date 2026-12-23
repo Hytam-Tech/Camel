@@ -9,7 +9,6 @@ pub(crate) fn month_grid(d: NaiveDate) -> (u32, u32) {
     (first.weekday().num_days_from_monday(), days)
 }
 
-/// Rows the month grid needs: 4 to 6.
 pub(crate) fn month_rows(d: NaiveDate) -> u32 {
     let (lead, days) = month_grid(d);
     (lead + days).div_ceil(7)
@@ -17,7 +16,6 @@ pub(crate) fn month_rows(d: NaiveDate) -> u32 {
 
 pub(crate) fn tab_clock(p: &egui::Painter, o: egui::Pos2, a: f32, h24: bool) {
     let now = Local::now();
-    // seconds sit after the measured width of the time, on the same baseline
     let digits = if h24 { now.format("%H:%M") } else { now.format("%-I:%M") }.to_string();
     let time = p.layout_no_wrap(digits, font(44.0), fade(Color32::WHITE, a));
     let suffix = if h24 { String::new() } else { now.format(" %p").to_string() };
@@ -29,7 +27,6 @@ pub(crate) fn tab_clock(p: &egui::Painter, o: egui::Pos2, a: f32, h24: bool) {
     p.text(o + vec2(MARGIN, 92.0), Align2::LEFT_TOP, now.format("%A").to_string().to_uppercase(), bold(11.0), fade(RED, a));
     p.text(o + vec2(MARGIN, 106.0), Align2::LEFT_TOP, now.format("%d %B %Y").to_string(), font(13.0), fade(Color32::WHITE, a));
 
-    // the whole month, Monday first, in the narrow golden column: red month name, red disc on today, weekends dimmer
     let today = now.date_naive();
     let (lead, days) = month_grid(today);
     let (_, minor) = phi_columns();

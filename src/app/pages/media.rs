@@ -6,10 +6,8 @@ impl Notch {
     pub(crate) fn tab_media(&mut self, ui: &mut egui::Ui, o: egui::Pos2, m: &media::State, a: f32, time: f32) {
         let p = ui.painter().clone();
         let accent = self.accent();
-        // art shrinks to 85% while paused and its glow fades
         let play = ui.ctx().animate_bool_with_time(ui.scope_id().with("play"), m.playing, 0.3);
         let side = 72.0 * (0.85 + 0.15 * play);
-        // centred on the whole text block (title top to the bottom of the transport buttons), not pinned to its top
         let block_h = 75.0 + 18.0;
         let art = Rect::from_center_size(o + vec2(MARGIN + 36.0, TOP + block_h / 2.0), Vec2::splat(side));
         if self.art_tex.is_some() {
@@ -50,7 +48,6 @@ impl Notch {
                 self.lyrics_view = !self.lyrics_view;
             }
         }
-        // player and lyrics crossfade instead of swapping in one frame
         let view = ui.ctx().animate_bool_with_time(ui.scope_id().with("lyrics-view"), has_lyrics && self.lyrics_view, 0.2);
         if view > 0.0 {
             self.draw_lyrics(ui, o, (x0, x1 - 26.0), m, a * view);
@@ -97,12 +94,10 @@ impl Notch {
         }
     }
 
-    /// Spotify-style lyrics: the current line is large and white, its neighbours fade out, the list glides from line to
-    /// line, and a click on a line jumps there.
     fn draw_lyrics(&mut self, ui: &mut egui::Ui, o: egui::Pos2, (x0, x1): (f32, f32), m: &media::State, a: f32) {
         let Some(lines) = m.lyrics.as_deref() else { return };
         let (video, dur) = (m.position(), m.dur);
-        // music videos often start with an intro the audio-only lyrics do not have: the offset shifts the lyrics
+        // music videos often start with an intro the lyrics do not have
         let track = m.track_key();
         if self.lyric_track != track {
             self.lyric_offset = self.settings.lyric_offset(&track);
@@ -122,7 +117,6 @@ impl Notch {
         if (current - self.lyric_pos).abs() > 0.01 {
             ui.ctx().request_repaint();
         } else if let Some((t, _)) = lines.get((current + 1.0) as usize) {
-            // wake exactly when the next line starts, not on the next 33 ms tick
             let wait = *t - 0.25 - pos;
             if wait.is_finite() && wait > 0.0 {
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait));
@@ -133,12 +127,10 @@ impl Notch {
         let last = ((self.lyric_pos + 3.0).ceil().max(0.0) as usize).min(lines.len().saturating_sub(1));
         let width = x1 - x0;
         let shown = |i: usize, text: &str| if text.is_empty() && (i as f32 - self.lyric_pos).abs() < 0.5 { "♪".to_owned() } else { text.to_owned() };
-        // One size for every line: a size that follows the glide would re-wrap the text on every frame and make the lines
-        // jump. The current line stands out by its brightness instead.
+        // one size for every line: a gliding size would re-wrap the text every frame
         const SIZE: f32 = 14.0;
         let height = |i: usize, text: &str| p.layout(shown(i, text), bold(SIZE), Color32::WHITE, width).size().y.max(LINE_H - 4.0) + 4.0;
-        // y of the middle of every drawn line: the current one sits at `center`, the rest stack above and below it, the
-        // fraction of `lyric_pos` slides the whole stack so the glide stays smooth
+        // the fraction of `lyric_pos` slides the whole stack, so the glide stays smooth
         let range: Vec<usize> = (first..=last).collect();
         let heights: Vec<f32> = range.iter().map(|&i| lines.get(i).map_or(LINE_H, |l| height(i, &l.1))).collect();
         let base = (self.lyric_pos.floor().max(0.0) as usize).clamp(first, last);
@@ -177,7 +169,6 @@ impl Notch {
             let alpha = (1.0 - 0.45 * d.abs()).clamp(0.0, 1.0) * a;
             let color = fade(Color32::from_gray(shade), alpha);
             let galley = crate::widgets::wrap_centered(&p, text, bold(SIZE), color, width);
-            // a wrapped line is centred in the column, a single line stays on the left edge like the rest
             let x = if galley.line_count() > 1 { x0 + width / 2.0 - galley.rect.center().x } else { x0 };
             clip.galley(pos2(x, y - galley.size().y / 2.0), galley, color);
         }

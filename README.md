@@ -81,7 +81,7 @@ page has four groups, chosen with the chips at the top:
 | Media and data | Synced lyrics | Fetches lyrics for the current track. |
 |  | Weather | Temperature in the closed notch and the weather card on the Controls page. |
 |  | Clipboard history | Records what you copy and enables **Alt+Shift+V**. Off means Camel never reads the clipboard. |
-|  | Claude Code sessions | Lists your Claude Code sessions on the Agents page and tells you when one is done or needs you. Reads Claude Code's own transcripts on this PC; see [Privacy and security](#privacy-and-security). |
+|  | Claude Code sessions | Lists your Claude Code sessions on the Agents page, tells you when one is done or needs you, and draws the heatmap of AI use per day. Reads the session files of Claude Code, Codex and Gemini CLI on this PC; see [Privacy and security](#privacy-and-security). |
 |  | Download alerts | Shows a green arrow in the closed notch while a browser download arrives and a notice when it is done. It watches the partial files (`.crdownload`, `.part`) that Chrome, Edge and Firefox keep in your Downloads folder, and reads only their names and sizes. |
 |  | Plugins | Runs the plugins in `%APPDATA%\Camel\plugins`. See [Plugins](#plugins). |
 | Alerts | Privacy indicators | Shows dots while a microphone or camera is in use. |
@@ -100,7 +100,7 @@ page has four groups, chosen with the chips at the top:
 |---|---|
 | **Now playing** | Title, artist, album art, seek bar and transport controls for any app that uses Windows media controls (Spotify, browsers, players), with synced lyrics from [lrclib.net](https://lrclib.net) in a scrolling, Spotify-style view. |
 | **Shelf** | Drag files onto the notch to park them, click to open, right-click to remove. |
-| **Agents** | The Claude Code sessions of the last two hours: project, title, and whether each is working, needs you or is done. Click a row to open its folder. A line at the bottom adds up the tokens Claude Code used today (input without the cached re-reads, and output; sub-agents are not counted). A toast tells you when a working session finishes or stops to ask. The state is a guess from the last transcript entry, so a long-running tool can show as "Needs you". |
+| **Agents** | The Claude Code sessions of the last two hours: project, title, and whether each is working, needs you or is done. Click a row to open its folder. A line at the bottom adds up the tokens Claude Code used today (input without the cached re-reads, and output; sub-agents are not counted). A toast tells you when a working session finishes or stops to ask. The state is a guess from the last transcript entry, so a long-running tool can show as "Needs you". Below the sessions, a heatmap shows the last 31 weeks, one cell per day: the colour is the AI you used most that day (Claude orange, OpenAI green, Gemini blue, any other purple) and the strength is how much, in four steps relative to your other days. Hover a day for the tokens of each AI. It counts Claude Code (sub-agents included), Codex and Gemini CLI, and goes by the model name, so a tool pointed at another provider gets that provider's colour. |
 | **Clipboard history** | The last 200 things you copied, text and pictures, with a search field. **Alt+Shift+V** opens it from anywhere. Click a row, or press Enter or Ctrl+1 to Ctrl+9, to paste it into the app you were in; right-click to remove, hover to pin. Passwords, keys and card numbers are hidden in the list. Hover a picture and click **Text** to copy the text in it, read by the OCR that comes with Windows (on this PC, nothing is sent; it needs an OCR language pack for your language). Kept in memory only. |
 | **Clock** | Time, date and the whole month, with today marked. It follows the Windows 12 or 24-hour setting. The notch grows by 14 px in months that need six rows. |
 | **Focus timer** | A countdown with a progress ring and a length you set yourself, from 1 second to 3 hours. The time left shows in the closed pill, with a ring beside it. Optional rounds run focus and breaks on their own. |
@@ -207,12 +207,16 @@ the bottom centre of the main screen. Maximized windows stop above it. It holds:
 - **Start** (opens the real Start menu), then the pinned programs and the running windows, each with its icon. A dot
   under an icon means it is running; a longer bar in the accent colour means it is the window in front. Store apps get
   their own icon and are grouped by app. Icons grow under the pointer, as on macOS.
-- **Hover** a running program for live previews of its windows: click one to bring it forward, or close it from there.
+- **Hover** an icon for the program's name above it, and a running program for live previews of its windows too: click one to bring it forward, or close it from there.
 - **Click** starts a pinned program, brings its window forward, minimizes it when it is already in front, and steps
   through its windows when it has several. **Middle-click** opens another window. **Drag** a pinned icon onto another
   to reorder the pins. **Right-click** pins or unpins it, opens a new window, opens the file location, runs it as
   administrator (Windows asks with its own prompt; Camel's rights are never handed on), closes its windows,
   or ends the task (not offered for protected Windows processes).
+- Minimizing a window from the dock shrinks it into its icon, and restoring it, from the icon or a preview, grows it back
+  out. The window itself is only minimized or restored the ordinary way; what moves is a picture of it. Windows' **Animation
+  effects** switch turns this off. A window minimized with its own button, or by a program, keeps Windows' animation, and
+  starting a program has none.
 - A status cluster: tray icons (`^`); now playing with previous, play and next; the weather; CPU and RAM; the network;
   the volume (scroll over it to change it); the battery; system; notifications; the clock; and the show-desktop sliver at
   the far end.
@@ -227,15 +231,16 @@ Escape, a second click or a click elsewhere closes it.
 | Sound | The volume | The master volume and mute, the outputs with the default one marked, and a volume and mute for each app that plays. |
 | Network | The network | Switches for Wi-Fi and Bluetooth, the battery of connected Bluetooth devices, and the Wi-Fi networks in range with their signal. It joins networks Windows has a saved profile for, and disconnects. |
 | System | The weather, the battery or the system button | Weather, battery, CPU, memory, drives, disk activity, download and upload speed. |
-| Tray icons | `^` | The tray icons of all programs, Camel's own included, with their tooltips. Left, right and double clicks are passed on to them. |
+| Tray icons | `^` | The tray icons of all programs, Camel's own included, with their tooltips. Left, right and double clicks are passed on to them, except to other programs that run as administrator. |
 
 Limits set by Windows:
 
 - **Tray icons:** Windows has no way to list them. While the dock is on with **Tray icons** switched on, Camel puts a hidden
   window in front of the taskbar's that receives the programs' icons, and passes every message on to Explorer. When that
   starts, all programs are asked once to add their icons again, as after a restart of Explorer; a program that does not
-  answer shows up when it next changes its icon. If Camel stops or crashes, programs reach Explorer directly again. Unless
-  Camel runs as administrator, clicks do not reach programs that do. Windows' own network, volume and battery icons may be
+  answer shows up when it next changes its icon. If Camel stops or crashes, programs reach Explorer directly again. Icons
+  of programs that run as administrator are shown but do not respond, because any program could add an icon in their name
+  and have Camel pass clicks on to them. Windows' own network, volume and battery icons may be
   missing; the dock has panels for those.
 - **Default output:** Windows has no public way to change it, so the Sound panel only shows which one it is.
 - **Wi-Fi:** Camel never asks for or stores a password. Join a new network once in Windows, and Camel can connect to it from
@@ -376,7 +381,9 @@ administrator rights.
 
 **Downloads.** Download alerts list the partial files in your Downloads folder to see what is arriving and what finished. Only file names and sizes are read, and nothing is sent anywhere.
 
-**Claude Code sessions.** The Agents page reads the end of the newest `.jsonl` files under `%USERPROFILE%.claudeprojects` (the transcripts Claude Code writes) to see the project folder, the title and the last message type, and adds up the token counts of today's messages. It does not store or send their content, and installs nothing into Claude Code. Turn **Claude Code sessions** off and Camel stops reading them.
+**Claude Code sessions.** The Agents page reads the end of the newest `.jsonl` files under `%USERPROFILE%\.claude\projects` (the transcripts Claude Code writes) to see the project folder, the title and the last message type, and adds up the token counts of today's messages. It does not store or send their content, and installs nothing into Claude Code. Turn **Claude Code sessions** off and Camel stops reading them.
+
+**AI use per day.** For the heatmap on the same page, Camel reads all session files of Claude Code (`%USERPROFILE%\.claude\projects`), Codex (`%USERPROFILE%\.codex\sessions`) and Gemini CLI (`%USERPROFILE%\.gemini\tmp`, only the `chats` folders) and takes the time, the model name and the token counts of each answer. The first time this reads everything, later only what is new. The result is kept in `%APPDATA%\Camel\ai-activity.json`: the day, the AI and two token counts per message for 40 days, then only daily totals for up to 400 days, so days stay visible after a tool deletes its old files. File paths and message ids are stored only as hashes, and no prompt, answer, title or project name is stored. Nothing is sent anywhere. The same **Claude Code sessions** switch turns it off; delete the file to forget the history.
 
 **Crashes.** If Camel crashes, the reason is appended to `%APPDATA%\Camel\crash.log`. Nothing is sent anywhere.
 
@@ -400,7 +407,8 @@ Running elevated has side effects:
   can write to (such as Downloads) it starts without admin rights, so a swapped exe cannot gain them at logon.
 - Windows blocks drag and drop from a normal Explorer window into an elevated window, so dragging files onto the shelf
   does not work in the release build.
-- Programs and files you open from Spotlight, the shelf or the Apps tab start with administrator rights too.
+- Programs, files and links you open from the dock, Spotlight or the shelf still start as you, without administrator
+  rights: Camel has Explorer open them. Only the uninstaller of a program installed for all users inherits Camel's rights.
 
 ## Build from source
 
@@ -468,6 +476,7 @@ src/services/                what talks to Windows or the network
     loopback.rs router.rs    per-app capture and the Mix to router
     paste.rs                 pasting a picked clipboard item into the app that was in front
     platform.rs              tray, hotkeys, fonts, window frame, elevation
+    genie.rs                 windows shrinking into and growing out of their dock icon
     taskbar.rs               hiding and restoring the Windows taskbar, the dock's screen strip, window list
     tray.rs  wifi.rs         the programs' tray icons, received in the taskbar's place; Wi-Fi networks and saved profiles
 src/features/                logic that needs no window
