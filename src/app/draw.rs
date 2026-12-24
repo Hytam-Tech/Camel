@@ -124,8 +124,7 @@ impl Notch {
 
     /// `lyric_w` and `lyric_h` tell the window how big the line is, 0 when there is none.
     fn draw_lyric_row(&self, p: &egui::Painter, rect: Rect, m: &media::State, a: f32) {
-        let shift = self.settings.lyric_offset(&m.track_key());
-        let lyric = m.lyric_line(shift).filter(|_| self.settings.lyrics).map(str::to_owned);
+        let lyric = m.lyric_line(m.intro).filter(|_| self.settings.lyrics).map(str::to_owned);
         let Some(line) = lyric.or_else(|| self.plugins.pill()) else {
             self.lyric_w.set(0.0);
             self.lyric_h.set(0.0);

@@ -221,6 +221,7 @@ pub(crate) struct DockView {
     shown: bool,
     feed: Feed,
     logo: Option<Arc<RenderImage>>,
+    quiet: bool,
     pins: Vec<Target>,
     items: Vec<Item>,
     order: Vec<String>,
@@ -294,13 +295,17 @@ pub(crate) fn open(cx: &mut gpui_kit::App, font: SharedString) {
     gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| DockView::new(window, cx))).detach();
 }
 
+const TICK: Duration = Duration::from_millis(100);
+const QUIET_TICK: Duration = Duration::from_millis(500);
+
 impl DockView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hwnd = crate::gui::window::hwnd(window).0 as isize;
         prepare_window(hwnd);
         let ticker = cx.spawn_in(window, async move |this, cx| {
+            let mut every = TICK;
             loop {
-                let mut timer = std::pin::pin!(cx.background_executor().timer(Duration::from_millis(100)));
+                let mut timer = std::pin::pin!(cx.background_executor().timer(every));
                 // the Windows key does not wait for the next tick
                 let pressed = std::future::poll_fn(|task| match winkey::poll(task) {
                     true => std::task::Poll::Ready(true),
@@ -313,9 +318,10 @@ impl DockView {
                     } else {
                         view.tick(window, cx)
                     }
-                    view.start.raise.take()
+                    (view.start.raise.take(), view.quiet)
                 });
-                match front {
+                every = if matches!(front, Ok((_, true))) { QUIET_TICK } else { TICK };
+                match front.map(|(raise, _)| raise) {
                     // only here, where GPUI is not borrowed: Windows messages the dock's own window meanwhile
                     Ok(Some(h)) => taskbar::raise(h),
                     Ok(None) => {}
@@ -339,6 +345,7 @@ impl DockView {
             icon_tx,
             icon_rx,
             logo: None,
+            quiet: false,
             clock: (String::new(), String::new()),
             h24: crate::system::use_24h(),
             accent: ui::accent_color(),
@@ -490,6 +497,8 @@ impl DockView {
             || taskbar::pointer_at_bottom();
         // the Windows key brings the Start menu up over a full-screen app too
         self.show(self.panels.open == Some(Flyout::Start) || (!fullscreen && reveal), window);
+        // under a game there is nothing to follow; the Windows key wakes the ticker by itself
+        self.quiet = fullscreen && !self.shown;
 
         if self.ticks.is_multiple_of(3) {
             changed |= self.refresh_items();

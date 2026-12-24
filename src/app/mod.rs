@@ -284,8 +284,6 @@ pub(crate) struct Notch {
     lyric_hold: std::cell::Cell<(f32, f32, Instant)>,
     lyric_last: std::cell::RefCell<(String, String, Instant)>,
     /// Seconds the lyrics are ahead of the player, and for which track.
-    lyric_offset: f64,
-    lyric_track: String,
     updater: update::Updater,
     pub(crate) router: Option<router::Router>,
     pub(crate) route_devices: Vec<(String, String)>,
@@ -417,8 +415,6 @@ impl Notch {
             lyric_h: std::cell::Cell::new(0.0),
             lyric_hold: std::cell::Cell::new((0.0, 0.0, Instant::now())),
             lyric_last: std::cell::RefCell::new((String::new(), String::new(), Instant::now())),
-            lyric_offset: 0.0,
-            lyric_track: String::new(),
             updater: update::Updater::new(),
             router: None,
             route_devices: Vec::new(),

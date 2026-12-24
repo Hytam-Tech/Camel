@@ -97,13 +97,8 @@ impl Notch {
     fn draw_lyrics(&mut self, ui: &mut egui::Ui, o: egui::Pos2, (x0, x1): (f32, f32), m: &media::State, a: f32) {
         let Some(lines) = m.lyrics.as_deref() else { return };
         let (video, dur) = (m.position(), m.dur);
-        // music videos often start with an intro the lyrics do not have
-        let track = m.track_key();
-        if self.lyric_track != track {
-            self.lyric_offset = self.settings.lyric_offset(&track);
-            self.lyric_track = track;
-        }
-        let pos = video - self.lyric_offset;
+        // a music video starts before the song does
+        let pos = video - m.intro;
         const LINE_H: f32 = 24.0;
         let p = ui.painter().clone();
         let center = o.y + TOP + 44.0;
@@ -154,16 +149,10 @@ impl Notch {
             }
             let y = center + mid[k] - slide;
             let hover_rect = Rect::from_min_size(pos2(x0 - 4.0, y - heights[k] / 2.0), vec2(width + 8.0, heights[k])).intersect(region);
-            let tip = if dur > 0.0 { "Click to jump here. Shift+click if the lyrics are early or late." } else { "Click the line you hear to sync." };
+            let tip = if dur > 0.0 { "Click to jump here." } else { "Click the line you hear to sync." };
             let resp = hit(ui, &format!("line{i}"), hover_rect).on_hover_text(tip);
             if resp.clicked() {
-                if dur > 0.0 && ui.input(|i| i.modifiers.shift) {
-                    self.lyric_offset = video - *start;
-                    self.settings.set_lyric_offset(&self.lyric_track, self.lyric_offset);
-                    self.settings.save();
-                } else {
-                    self.media.send(media::Cmd::Seek(*start + self.lyric_offset));
-                }
+                self.media.send(media::Cmd::Seek(*start + m.intro));
             }
             let shade = if resp.hovered() { 255 } else { (150.0 + 105.0 * near) as u8 };
             let alpha = (1.0 - 0.45 * d.abs()).clamp(0.0, 1.0) * a;

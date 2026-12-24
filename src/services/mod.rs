@@ -2,6 +2,7 @@
 
 pub(crate) mod activity;
 pub(crate) mod agents;
+pub(crate) mod brand;
 pub(crate) mod downloads;
 pub(crate) mod genie;
 pub(crate) mod loopback;
@@ -24,3 +25,4 @@ pub(crate) mod update;
 pub(crate) mod weather;
 pub(crate) mod wifi;
 pub(crate) mod winkey;
+pub(crate) mod youtube;

@@ -1,5 +1,6 @@
 //! Now-playing via Windows SMTC, polled twice a second on a worker thread.
 
+use crate::brand;
 use crate::lyrics::{self, Lyrics};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -15,6 +16,8 @@ use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 pub struct Art {
     pub size: [usize; 2],
     pub rgba: Vec<u8>,
+    /// The player's picture was a video frame, not a square cover; it is cropped to a square here.
+    pub wide: bool,
 }
 
 #[derive(Default, Clone)]
@@ -32,6 +35,8 @@ pub struct State {
     /// When `pos` was read.
     pub at: Option<Instant>,
     pub lyrics: Option<Arc<Lyrics>>,
+    /// How long the video runs before the song the lyrics were timed for starts.
+    pub intro: f64,
     /// For the art that arrives late.
     pub since: Option<Instant>,
 }
@@ -46,14 +51,6 @@ impl State {
         }
     }
 
-    pub fn track_key(&self) -> String {
-        format!(
-            "{}
-{}",
-            self.artist, self.title
-        )
-    }
-
     /// `shift` is how far the lyrics run ahead; a line switches a quarter second early so it is read in time.
     pub fn lyric_line(&self, shift: f64) -> Option<&str> {
         let lines = self.lyrics.as_deref()?;
@@ -66,10 +63,18 @@ impl State {
     }
 }
 
+/// The lyrics of the track with this key, how long its song is, and the shift its video's subtitles give.
+struct Fetched {
+    key: String,
+    lines: Arc<Lyrics>,
+    track: f64,
+    shift: Option<f64>,
+}
+
 pub struct LyricsCtx {
     pub enabled: AtomicBool,
     requested: Mutex<String>,
-    slot: Mutex<Option<(String, Arc<Lyrics>)>>,
+    slot: Mutex<Option<Fetched>>,
 }
 
 pub enum Cmd {
@@ -107,6 +112,7 @@ pub fn spawn(lyrics_enabled: bool) -> Handle {
         let mut mgr = None;
         let mut preferred = None;
         let mut logo = Default::default();
+        let mut site = Site::default();
         loop {
             let mut cmds = Vec::new();
             match rx.recv_timeout(Duration::from_millis(500)) {
@@ -118,7 +124,7 @@ pub fn spawn(lyrics_enabled: bool) -> Handle {
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
             // errors just mean "nothing playing"; drop the manager and retry
-            if tick(&mut mgr, &shared, cmds, &worker_lyr, &mut preferred, &mut logo).is_err() {
+            if tick(&mut mgr, &shared, cmds, &worker_lyr, &mut preferred, &mut logo, &mut site).is_err() {
                 mgr = None;
             }
         }
@@ -133,6 +139,7 @@ fn tick(
     lyr: &Arc<LyricsCtx>,
     preferred: &mut Option<String>,
     logo: &mut Logo,
+    site: &mut Site,
 ) -> windows::core::Result<()> {
     let mgr = match mgr {
         Some(m) => m,
@@ -185,8 +192,13 @@ fn tick(
         Ok((pos, dur)) if dur > 0.0 => (pos, dur),
         _ => (seek_to.unwrap_or(if same_track { estimate } else { 0.0 }), 0.0),
     };
-    let lyrics = lyrics_for(lyr, &artist, &title, dur);
+    let (lyrics, intro) = match lyrics_for(lyr, &artist, &title, dur) {
+        Some((l, track, shift)) => (Some(l), shift.unwrap_or_else(|| lyrics::intro(&title, dur, track))),
+        None => (None, 0.0),
+    };
+    let platform = site_logo(site, &id, &title, art.as_ref().is_some_and(|a| a.wide));
     *shared.lock().unwrap_or_else(PoisonError::into_inner) = State {
+        intro,
         title,
         artist,
         playing,
@@ -195,7 +207,7 @@ fn tick(
         dur,
         players,
         source: app_name(&id),
-        logo: logo_of(logo, &id),
+        logo: platform.or_else(|| logo_of(logo, &id)),
         at: Some(Instant::now()),
         lyrics,
         since: Some(since),
@@ -241,9 +253,44 @@ fn logo_of(cache: &mut Logo, id: &str) -> Option<Arc<Art>> {
             let exe = crate::taskbar::windows().into_iter().find(|w| is_program(&w.exe, id))?.exe;
             crate::shell_icon::icon_rgba(std::path::Path::new(&exe))
         });
-        *cache = (id.to_owned(), rgba.map(|(size, rgba)| Arc::new(Art { size, rgba })));
+        *cache = (id.to_owned(), rgba.map(|(size, rgba)| Arc::new(Art { size, rgba, wide: false })));
     }
     cache.1.clone()
+}
+
+/// The platform logo found for a track, and when it was last looked for.
+#[derive(Default)]
+struct Site {
+    track: String,
+    art: Option<Arc<Art>>,
+    at: Option<Instant>,
+}
+
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+
+fn is_browser(id: &str) -> bool {
+    let id = id.to_lowercase();
+    app_name(&id) == "Browser"
+        || ["chrome", "msedge", "firefox", "zen", "brave", "opera", "vivaldi", "floorp", "waterfox", "librewolf", "orca"].iter().any(|b| id.contains(b))
+}
+
+fn logo_art(p: brand::Platform) -> Arc<Art> {
+    Arc::new(Art { size: [brand::SIZE; 2], rgba: brand::icon(p), wide: false })
+}
+
+/// Once found it stays for the track, so switching tabs does not lose it. A browser that names no
+/// tab (a background one, or the one built into an editor) but shows a video frame is on YouTube.
+fn site_logo(site: &mut Site, id: &str, title: &str, wide: bool) -> Option<Arc<Art>> {
+    if site.track != title {
+        *site = Site { track: title.to_owned(), ..Site::default() };
+    }
+    if site.art.is_none() && is_browser(id) && site.at.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
+        site.at = Some(Instant::now());
+        let found = crate::taskbar::windows().into_iter().find_map(|w| brand::platform(&w.title, title));
+        site.art = found.map(logo_art);
+    }
+    // not kept: the window title still has the last word
+    site.art.clone().or_else(|| (wide && is_browser(id)).then(|| logo_art(brand::Platform::YouTube)))
 }
 
 /// Whether `path` is the program an id such as "Spotify.exe" names.
@@ -272,7 +319,8 @@ fn fetch_art(props: &windows::Media::Control::GlobalSystemMediaTransportControls
     let full = image::load_from_memory(&buf)?;
     let side = full.width().min(full.height());
     let img = full.crop_imm((full.width() - side) / 2, (full.height() - side) / 2, side, side).thumbnail(256, 256).to_rgba8();
-    Ok(Art { size: [img.width() as usize, img.height() as usize], rgba: img.into_raw() })
+    let wide = full.width() * 4 > full.height() * 5;
+    Ok(Art { size: [img.width() as usize, img.height() as usize], rgba: img.into_raw(), wide })
 }
 
 /// Position is a snapshot taken at LastUpdatedTime.
@@ -290,7 +338,7 @@ fn timeline(session: &windows::Media::Control::GlobalSystemMediaTransportControl
 }
 
 /// One fetch per track; one that could not reach the server is tried again after a pause.
-fn lyrics_for(lyr: &Arc<LyricsCtx>, artist: &str, title: &str, dur: f64) -> Option<Arc<Lyrics>> {
+fn lyrics_for(lyr: &Arc<LyricsCtx>, artist: &str, title: &str, dur: f64) -> Option<(Arc<Lyrics>, f64, Option<f64>)> {
     if !lyr.enabled.load(Ordering::Relaxed) || title.trim().is_empty() {
         return None;
     }
@@ -304,7 +352,19 @@ fn lyrics_for(lyr: &Arc<LyricsCtx>, artist: &str, title: &str, dur: f64) -> Opti
             req.clone_from(&key);
             let (l, a, t, k) = (lyr.clone(), artist.to_owned(), title.to_owned(), key.clone());
             std::thread::spawn(move || match lyrics::fetch(&a, &t, dur) {
-                Ok(Some(v)) => *l.slot.lock().unwrap_or_else(PoisonError::into_inner) = Some((k, Arc::new(v))),
+                Ok(Some((v, track))) => {
+                    let lines = Arc::new(v);
+                    let slot = || l.slot.lock().unwrap_or_else(PoisonError::into_inner);
+                    // shown at once; the video's shift can take some seconds
+                    *slot() = Some(Fetched { key: k.clone(), lines: lines.clone(), track, shift: None });
+                    if dur > 0.0
+                        && lyrics::is_music_video(&t)
+                        && let Some(shift) = crate::youtube::offset(&t, &a, dur, &lines)
+                        && let Some(found) = slot().as_mut().filter(|f| f.key == k)
+                    {
+                        found.shift = Some(shift);
+                    }
+                }
                 Ok(None) => {}
                 Err(()) => {
                     std::thread::sleep(Duration::from_secs(15));
@@ -316,7 +376,7 @@ fn lyrics_for(lyr: &Arc<LyricsCtx>, artist: &str, title: &str, dur: f64) -> Opti
             });
         }
     }
-    lyr.slot.lock().unwrap_or_else(PoisonError::into_inner).as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone())
+    lyr.slot.lock().unwrap_or_else(PoisonError::into_inner).as_ref().filter(|f| f.key == key).map(|f| (f.lines.clone(), f.track, f.shift))
 }
 
 #[cfg(test)]
@@ -383,11 +443,6 @@ mod tests {
         assert_eq!(s.lyric_line(0.0), Some("nine"), "a quarter second early");
         s.playing = false;
         assert_eq!(s.lyric_line(0.0), None, "paused");
-        assert_eq!(
-            s.track_key(),
-            "
-"
-        );
     }
 
     #[test]

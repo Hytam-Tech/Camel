@@ -125,7 +125,7 @@ struct Entry {
 }
 
 /// `dur` is 0 when unknown; the closest length wins.
-fn best(entries: Vec<Entry>, title: &str, dur: f64) -> Option<String> {
+fn best(entries: Vec<Entry>, title: &str, dur: f64) -> Option<(String, f64)> {
     let wanted = key(title);
     entries
         .into_iter()
@@ -137,7 +137,7 @@ fn best(entries: Vec<Entry>, title: &str, dur: f64) -> Option<String> {
         .map(|e| ((if dur > 0.0 { (e.duration - dur).abs() } else { 0.0 }), e))
         .filter(|(diff, _)| *diff <= DURATION_SLACK)
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .and_then(|(_, e)| e.synced)
+        .and_then(|(_, e)| e.synced.map(|s| (s, e.duration)))
 }
 
 fn agent() -> ureq::Agent {
@@ -162,7 +162,7 @@ fn get<T: for<'de> Deserialize<'de>>(agent: &ureq::Agent, path: &str, query: &[(
 }
 
 /// `dur` is 0 when the player reports no timeline.
-pub fn fetch(artist: &str, title: &str, dur: f64) -> Result<Option<Lyrics>, ()> {
+pub fn fetch(artist: &str, title: &str, dur: f64) -> Result<Option<(Lyrics, f64)>, ()> {
     let agent = agent();
     let guesses = guesses(artist, title);
     let mut tried = 0;
@@ -175,7 +175,7 @@ pub fn fetch(artist: &str, title: &str, dur: f64) -> Result<Option<Lyrics>, ()> 
         if let Some(e) = get::<Entry>(&agent, "get", &q)?
             && let Some(l) = e.synced.as_deref().and_then(parse_lrc)
         {
-            return Ok(Some(l));
+            return Ok(Some((l, e.duration)));
         }
     }
     for (a, t) in guesses.iter().take(2) {
@@ -185,13 +185,28 @@ pub fn fetch(artist: &str, title: &str, dur: f64) -> Result<Option<Lyrics>, ()> 
                 return Ok(None);
             }
             if let Some(entries) = get::<Vec<Entry>>(&agent, "search", &q)?
-                && let Some(l) = best(entries, t, dur).as_deref().and_then(parse_lrc)
+                && let Some((s, track)) = best(entries, t, dur)
+                && let Some(l) = parse_lrc(&s)
             {
-                return Ok(Some(l));
+                return Ok(Some((l, track)));
             }
         }
     }
     Ok(None)
+}
+
+/// A video with its own picture, whose start need not be the song's start.
+pub fn is_music_video(title: &str) -> bool {
+    let lower = title.to_lowercase();
+    words(title).any(|w| w == "mv") || lower.contains("video") && !lower.contains("lyric")
+}
+
+/// A music video that runs longer than the track usually opens with the extra part. Zero for any
+/// other upload, and for a difference too small or too large to be an intro.
+pub fn intro(title: &str, video: f64, track: f64) -> f64 {
+    let music_video = is_music_video(title);
+    let extra = video - track;
+    if music_video && track > 0.0 && (3.0..=DURATION_SLACK * 2.0).contains(&extra) { extra } else { 0.0 }
 }
 
 /// "[01:23.45] text" lines, possibly with several timestamps each.
@@ -267,12 +282,23 @@ mod tests {
         let lrc = Some("[00:01.00] a");
         let pick = |entries: Vec<Entry>, dur: f64| best(entries, "Blinding Lights", dur);
         let r = pick(vec![entry("Blinding Lights", 263.0, Some("[00:09.00] far")), entry("Blinding Lights", 201.0, Some("[00:01.00] near"))], 200.0);
-        assert_eq!(r.as_deref(), Some("[00:01.00] near"));
+        assert_eq!(r.map(|r| r.0).as_deref(), Some("[00:01.00] near"));
         assert!(pick(vec![entry("Save Your Tears", 200.0, lrc)], 200.0).is_none());
         assert!(pick(vec![entry("Blinding Lights", 263.0, lrc)], 200.0).is_none());
         assert!(pick(vec![entry("Blinding Lights", 200.0, None), entry("Blinding Lights", 200.0, Some("  "))], 200.0).is_none());
         assert!(pick(vec![entry("Blinding Lights (Official Video)", 200.0, lrc)], 200.0).is_some());
         assert!(pick(vec![entry("Blinding Lights", 263.0, lrc)], 0.0).is_some());
+    }
+
+    #[test]
+    fn only_a_longer_music_video_gets_an_intro() {
+        assert_eq!(intro("A - B (Official Music Video)", 230.0, 200.0), 30.0);
+        assert_eq!(intro("A - B MV", 212.0, 200.0), 12.0);
+        assert_eq!(intro("A - B (Official Lyric Video)", 230.0, 200.0), 0.0);
+        assert_eq!(intro("A - B", 230.0, 200.0), 0.0);
+        assert_eq!(intro("A - B (Official Video)", 201.0, 200.0), 0.0);
+        assert_eq!(intro("A - B (Official Video)", 400.0, 200.0), 0.0);
+        assert_eq!(intro("A - B (Official Video)", 0.0, 200.0), 0.0);
     }
 
     /// Online: `cargo test --bin camel finds_lyrics_online -- --ignored --nocapture`
@@ -289,7 +315,7 @@ mod tests {
         ];
         for (artist, title, dur) in cases {
             let found = fetch(artist, title, dur);
-            println!("{artist} / {title} / {dur}: {:?}", found.as_ref().map(|r| r.as_ref().map(|l| l.len())));
+            println!("{artist} / {title} / {dur}: {:?}", found.as_ref().map(|r| r.as_ref().map(|l| l.0.len())));
             assert!(matches!(found, Ok(Some(_))), "{artist} / {title}");
         }
     }

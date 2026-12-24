@@ -125,8 +125,9 @@ page has four groups, chosen with the chips at the top:
 ### Details
 
 **Lyrics.** When lyrics are found, a lyrics button appears at the right of the media page. It swaps the player for a
-scrolling view: the current line is large and white, the lines around it fade out, and clicking a line jumps there. If the lyrics run early or late (a music video with an intro, for example), **Shift+click** the line you hear to line
-them up; Camel remembers the shift for that track. While a song with synced lyrics plays, the current line also shows in the closed notch, under the clock, and the notch grows to fit it. Names
+scrolling view: the current line is large and white, the lines around it fade out, and clicking a line jumps there. A music video often starts before its song does: for one, Camel
+lines the lyrics up with the video's YouTube subtitles by itself. When the player is a browser, its logo gives way to the platform's
+(YouTube, YouTube Music, Spotify, SoundCloud). While a song with synced lyrics plays, the current line also shows in the closed notch, under the clock, and the notch grows to fit it. Names
 that YouTube reports (`Artist - Song (Official Video)`, `Artist - Topic`, `ArtistVEVO`) are cleaned and
 searched several ways, and a result is only used when its title and length match. A player that reports no timeline (some
 browsers) gets an estimated position, counted from the start of the track: click the line you hear to sync it.
@@ -385,6 +386,7 @@ two small files first. Turn **Plugins** off in Settings to stop them all. A scri
 | Request | When | What it sends |
 |---|---|---|
 | lrclib.net | **Synced lyrics** is on and a track plays | The artist, track title and duration. |
+| www.youtube.com | **Synced lyrics** is on and a music video plays | The artist and title, to find the video, then its subtitles. No account or cookies. |
 | api.open-meteo.com | **Weather** is on | Your location rounded to about a kilometre (from Windows location, or geocoded from the city you typed, which sends that city name to geocoding-api.open-meteo.com). |
 | api.frankfurter.dev | You type a money question in Spotlight | A request for the latest exchange rates, kept for six hours. Nothing about you is sent. If it fails, the same request goes to allratestoday.com, which serves the same table. |
 | api.github.com and github.com | **Check for updates** is on, or you ask for an update | A request for the latest release of this repository, which reveals your IP address and nothing else of yours. |
@@ -558,8 +560,8 @@ The Settings screen is the densest, so its two groups are the one place where ro
 - Spotlight indexes up to 60,000 files, and the index lives in memory only.
 - Mic and camera dots read the Windows privacy consent store, so they follow what Windows itself reports.
 - Lyrics follow the position the player reports. Some browsers report none at all; Camel then counts the time itself from
-  the start of the track, and you click the line you hear to correct it (the seek bar is hidden in that case). Lyrics that
-  are out of sync are tracked in [#2](https://github.com/Hytam-Tech/Camel/issues/2).
+  the start of the track, and you click the line you hear to correct it (the seek bar is hidden in that case).
+- A music video without YouTube subtitles, or one with a story break in the middle of the song, can still run out of sync.
 
 ## Contributing
 
