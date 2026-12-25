@@ -46,6 +46,9 @@ fn main() {
     }));
     #[cfg(not(debug_assertions))]
     platform::ensure_admin();
+    if !platform::only_instance(r"Local\Camel") {
+        return;
+    }
     update::pin_exe();
     update::cleanup();
     let settings = Settings::load();

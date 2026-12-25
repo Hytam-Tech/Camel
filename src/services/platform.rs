@@ -162,6 +162,20 @@ pub(crate) fn strip_window_frame(handle: isize) {
     }
 }
 
+/// False when another Camel already holds `name`. Waits a little: after an update the old copy is still
+/// closing. The mutex is held until the process ends.
+pub(crate) fn only_instance(name: &str) -> bool {
+    use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+    // SAFETY: a live string; the handle is never closed.
+    match unsafe { CreateMutexW(None, false, &windows::core::HSTRING::from(name)) } {
+        // SAFETY: the handle was just made.
+        Ok(mutex) => matches!(unsafe { WaitForSingleObject(mutex, 5000) }, WAIT_OBJECT_0 | WAIT_ABANDONED),
+        // a copy that runs as administrator does not let an ordinary one open it
+        Err(_) => false,
+    }
+}
+
 /// Not a manifest, which would make `cargo run` fail. `--elevated` marks the copy that was asked, so it cannot loop.
 #[cfg(not(debug_assertions))]
 pub(crate) fn ensure_admin() {
@@ -182,6 +196,14 @@ pub(crate) fn ensure_admin() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_second_copy_is_refused_while_the_first_holds_the_name() {
+        let name = format!(r"Local\camel-test-{}", std::process::id());
+        assert!(super::only_instance(&name));
+        // another thread stands in for another process: the same thread may take its own mutex again
+        assert!(!std::thread::spawn(move || super::only_instance(&name)).join().unwrap());
+    }
+
     #[test]
     fn system_tools_resolve_to_real_files_under_system32() {
         for name in ["shutdown.exe", "schtasks.exe"] {

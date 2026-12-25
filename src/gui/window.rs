@@ -208,6 +208,7 @@ fn frame(
 /// Drawn last, so it sits over the page.
 fn paint_tooltip(ctx: &Context, screen: Rect, window: &mut Window, cx: &mut gpui_kit::App) {
     let Some((at, text)) = ctx.0.tooltip.borrow_mut().take() else { return };
+    let screen = ctx.0.region.get().unwrap_or(screen);
     let p = super::Painter::new(ctx.clone(), screen);
     let galley = p.layout_no_wrap(text, text::FontId::new(10.5, super::FontFamily::Proportional), ecolor::Color32::from_gray(230));
     let pad = vec2(6.0, 3.0);
@@ -236,6 +237,12 @@ fn apply_commands(ctx: &Context, window: &mut Window, cx: &mut gpui_kit::App) {
             ViewportCommand::InnerSize(v) => inner = Some(v),
             ViewportCommand::OuterPosition(p) => outer = Some(p),
             ViewportCommand::Visible(show) => platform_show(hwnd, show),
+            ViewportCommand::Region(r) => {
+                ctx.0.region.set(Some(r));
+                let k = scale_factor();
+                let (min, max) = ((r.min.to_vec2() * k).floor(), (r.max.to_vec2() * k).ceil());
+                crate::app::dock_view::set_region(hwnd.0 as isize, &[[min.x as i32, min.y as i32, max.x as i32, max.y as i32]]);
+            }
             ViewportCommand::Focus => platform_focus(hwnd),
             ViewportCommand::Close => cx.quit(),
             ViewportCommand::WindowLevel(level) => platform_level(hwnd, level == WindowLevel::AlwaysOnTop),

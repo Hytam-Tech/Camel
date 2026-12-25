@@ -258,6 +258,7 @@ const BEGINS: f32 = 800.0;
 const WORDS: f32 = 600.0;
 const INITIALS: f32 = 500.0;
 const INSIDE: f32 = 300.0;
+const TYPO: f32 = 250.0;
 
 /// Whether a word of `text` begins with `part`.
 fn word_starts(text: &str, part: &str) -> bool {
@@ -268,6 +269,32 @@ fn word_starts(text: &str, part: &str) -> bool {
 fn has_initials(text: &str, q: &str) -> bool {
     let mut words = text.split(|c: char| !c.is_alphanumeric()).filter_map(|w| w.chars().next());
     q.chars().count() >= 2 && q.chars().all(|c| words.next() == Some(c))
+}
+
+/// One letter wrong, missing, extra, or two swapped.
+fn one_slip(a: &[char], b: &[char]) -> bool {
+    let i = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[i..], &b[i..]);
+    let rest = |s: &[char], from: usize| s.get(from..).map(<[char]>::to_vec);
+    let same = |x: Option<Vec<char>>, y: Option<Vec<char>>| x.is_some() && x == y;
+    a == b
+        || same(rest(a, 1), rest(b, 1))
+        || same(rest(a, 0), rest(b, 1))
+        || same(rest(a, 1), rest(b, 0))
+        || a.len() >= 2 && b.len() >= 2 && a[0] == b[1] && a[1] == b[0] && a[2..] == b[2..]
+}
+
+/// "spotfy" and "chrmoe" still find their app. Short or several words are left alone: too much would match.
+fn mistyped(text: &str, q: &str) -> bool {
+    let q: Vec<char> = q.chars().collect();
+    if q.len() < 4 || q.contains(&' ') {
+        return false;
+    }
+    text.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        let word: Vec<char> = word.chars().collect();
+        // the first letter is rarely the wrong one, and insisting on it keeps the noise out
+        word.first() == q.first() && (q.len() - 1..=q.len() + 1).any(|n| word.get(..n).is_some_and(|start| one_slip(start, &q)))
+    })
 }
 
 /// `q` in lower case. None when it does not match at all.
@@ -281,6 +308,8 @@ fn fit(e: &Entry, q: &str) -> Option<f32> {
         if q.split_whitespace().all(|part| word_starts(&e.lower, part)) { WORDS } else { INSIDE }
     } else if app && has_initials(&e.lower, q) {
         INITIALS
+    } else if app && mistyped(&e.lower, q) {
+        TYPO
     } else {
         return None;
     };
@@ -551,6 +580,16 @@ mod tests {
         let mut s = Store::default();
         (0..times).for_each(|_| s.note_use(&start::key(&app(name).path), 1000));
         s
+    }
+
+    #[test]
+    fn one_slip_of_the_fingers_still_finds_the_app() {
+        for (name, q) in [("spotify", "spotfy"), ("google chrome", "chrmoe"), ("discord", "discrod"), ("notepad", "notpad"), ("steam", "stean")] {
+            assert!(mistyped(name, q), "{q} for {name}");
+        }
+        assert!(!mistyped("spotify", "sptfy"), "two slips");
+        assert!(!mistyped("steam", "teams"), "another first letter");
+        assert!(!mistyped("paint", "pan"), "too short to guess");
     }
 
     #[test]

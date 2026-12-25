@@ -147,7 +147,10 @@ fn tick(
     };
     let switch = cmds.iter().any(|c| matches!(c, Cmd::NextPlayer));
     let Some((session, players, id)) = pick_session(mgr, preferred, switch) else {
-        *shared.lock().unwrap_or_else(PoisonError::into_inner) = State::default();
+        let mut state = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        if !between_tracks(&state) {
+            *state = State::default();
+        }
         return Ok(());
     };
 
@@ -172,6 +175,9 @@ fn tick(
     let playing = session.GetPlaybackInfo()?.PlaybackStatus()? == Status::Playing;
 
     let prev = shared.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if title.is_empty() && between_tracks(&prev) {
+        return Ok(());
+    }
     let same_track = prev.title == title && prev.artist == artist;
     let estimate = prev.position();
     // the title changes before the cover is ready, so the cover is asked for again for a few seconds
@@ -213,6 +219,12 @@ fn tick(
         since: Some(since),
     };
     Ok(())
+}
+
+/// Between two tracks a player has no session or no title for a moment; the last one stays up meanwhile,
+/// or the notch and the dock blank and come back.
+fn between_tracks(last: &State) -> bool {
+    !last.title.is_empty() && last.at.is_some_and(|at| at.elapsed() < Duration::from_millis(1500))
 }
 
 /// How long a new track's cover is asked for again, and how long a track without one keeps trying.
@@ -408,6 +420,16 @@ mod tests {
             std::thread::sleep(Duration::from_millis(500));
         }
         println!("worst jump {worst:.3}s");
+    }
+
+    #[test]
+    fn the_last_track_stays_only_for_a_moment() {
+        let now = Instant::now();
+        let mut s = State { title: "a".to_owned(), at: Some(now), ..State::default() };
+        assert!(between_tracks(&s));
+        s.at = now.checked_sub(Duration::from_secs(2));
+        assert!(!between_tracks(&s), "the player is really gone");
+        assert!(!between_tracks(&State { at: Some(now), ..State::default() }), "nothing to keep");
     }
 
     #[test]

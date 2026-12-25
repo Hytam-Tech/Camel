@@ -23,7 +23,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What the notch hands the dock every tick. An item is `None` when it is switched off or has nothing to show.
 #[derive(Clone, Default, PartialEq)]
@@ -75,6 +75,8 @@ const EASE: f32 = 0.045;
 /// Ticks the pointer must be gone: right after the bar widens, the measured buttons do not line up with it.
 const LEAVE_TICKS: u8 = 4;
 const MAX_PREVIEWS: usize = 4;
+/// Seconds an auto-hidden dock takes to slide in or out.
+const SLIDE: f32 = 0.18;
 
 gpui_kit::assets::icon_assets!(
     DockIcons,
@@ -112,7 +114,8 @@ gpui_kit::assets::icon_assets!(
         LogOut,
         Calculator,
         Trash,
-        Zap
+        Zap,
+        Monitor
     ]
 );
 
@@ -219,6 +222,9 @@ pub(crate) struct DockView {
     hwnd: isize,
     on: bool,
     shown: bool,
+    /// How far the bar is below the screen's edge: 0 in place, 1 gone.
+    slide: f32,
+    slid_at: Instant,
     feed: Feed,
     logo: Option<Arc<RenderImage>>,
     quiet: bool,
@@ -234,7 +240,6 @@ pub(crate) struct DockView {
     icon_rx: std::sync::mpsc::Receiver<IconReply>,
     clock: (String, String),
     h24: bool,
-    accent: ecolor::Color32,
     master: Option<mixer::Master>,
     volume: Option<(f32, bool)>,
     online: Option<bool>,
@@ -334,6 +339,8 @@ impl DockView {
             hwnd,
             on: false,
             shown: false,
+            slide: 1.0,
+            slid_at: Instant::now(),
             feed: Feed::default(),
             pins: Vec::new(),
             items: Vec::new(),
@@ -348,7 +355,6 @@ impl DockView {
             quiet: false,
             clock: (String::new(), String::new()),
             h24: crate::system::use_24h(),
-            accent: ui::accent_color(),
             master: None,
             volume: None,
             online: None,
@@ -444,10 +450,11 @@ impl DockView {
         let volume = if self.feed.volume { self.master.as_ref().and_then(mixer::Master::read) } else { None };
         changed |= volume != self.volume;
         self.volume = volume;
-        let accent = ui::accent_color();
-        if accent != self.accent {
-            self.accent = accent;
-            Theme::update(cx, |t| t.colors.primary = crate::gui::text::hsla(accent));
+        // checked against the theme itself: the saved colour may be read after the theme was made and before this view
+        let accent = crate::gui::text::hsla(ui::accent_color());
+        if cx.theme().colors.primary != accent {
+            Theme::update(cx, |t| t.colors.primary = accent);
+            changed = true;
         }
 
         // the bar may not have heard the pointer leave
@@ -497,6 +504,11 @@ impl DockView {
             || taskbar::pointer_at_bottom();
         // the Windows key brings the Start menu up over a full-screen app too
         self.show(self.panels.open == Some(Flyout::Start) || (!fullscreen && reveal), window);
+        // in case no frame ran to finish the way out
+        if !self.shown && self.slide < 1.0 && self.slid_at.elapsed() > Duration::from_millis(500) {
+            self.slide = 1.0;
+            show_window(self.hwnd, false);
+        }
         // under a game there is nothing to follow; the Windows key wakes the ticker by itself
         self.quiet = fullscreen && !self.shown;
 
@@ -521,6 +533,7 @@ impl DockView {
 
     /// Returns whether the buttons changed.
     fn refresh_items(&mut self) -> bool {
+        let before = self.foreground;
         if let Some(fg) = taskbar::foreground() {
             self.foreground = fg;
         }
@@ -543,7 +556,8 @@ impl DockView {
         {
             self.close_preview();
         }
-        let changed = items != self.items;
+        // the running mark under an icon follows the window in front
+        let changed = items != self.items || self.foreground != before;
         self.slots.borrow_mut().retain(|key, _| items.iter().any(|i| &i.key == key));
         self.items = items;
         if changed {
@@ -564,16 +578,40 @@ impl DockView {
             return;
         }
         self.shown = show;
-        if !show {
+        self.slid_at = Instant::now();
+        // only auto-hide slides: a full-screen app gets its screen back at once
+        let slides = self.on && self.feed.autohide && !(self.feed.hide_fullscreen && monitor::fullscreen_app()) && !crate::system::reduced_motion();
+        if !slides {
+            self.slide = if show { 0.0 } else { 1.0 };
+        }
+        if show {
+            show_window(self.hwnd, true);
+            set_topmost(self.hwnd);
+        } else {
             self.close_preview();
             self.close_flyout();
+            (self.pointer_x, self.hovered) = (None, false);
+            if !slides {
+                self.scales.clear();
+                show_window(self.hwnd, false);
+            }
         }
-        use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
-        let _ = unsafe { ShowWindow(handle(self.hwnd), if show { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
-        if show {
-            set_topmost(self.hwnd);
-            window.refresh();
+        window.refresh();
+    }
+
+    /// How far below its place to draw the dock, in pixels. The window hides once it is all the way down.
+    fn ease_slide(&mut self, window: &mut Window) -> f32 {
+        let goal = if self.shown { 0.0 } else { 1.0 };
+        if self.slide != goal {
+            let now = Instant::now();
+            // the first frame after a rest must not jump the whole way
+            let step = now.duration_since(self.slid_at).as_secs_f32().min(1.0 / 60.0) / SLIDE;
+            self.slid_at = now;
+            self.slide += (goal - self.slide).clamp(-step, step);
+            window.request_animation_frame();
         }
+        let s = self.slide;
+        s * s * (3.0 - 2.0 * s) * (metrics(self.feed.size).0 + 1.5) * self.rem
     }
 
     fn open_preview(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -1008,15 +1046,14 @@ impl DockView {
 
     fn status(&self, c: Colors, slot: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        if self.feed.tray {
-            out.push(self.panel_button(status_button("dock-tray-icons", Glyph::ChevronUp, "Tray icons", slot), Flyout::Tray, cx).into_any_element());
-        }
         if let Some((title, artist, playing, _)) = &self.feed.media {
             let line = if artist.is_empty() { title.clone() } else { format!("{artist} – {title}") };
             out.push(
                 h_flex()
                     .id("dock-media")
                     .gap_0p5()
+                    // room to the separators on both sides
+                    .px_1p5()
                     .items_center()
                     .children(self.logo.clone().map(|logo| img(logo).size_4()))
                     .child(div().max_w(rems(7.0)).px_1().text_xs().truncate().child(line))
@@ -1030,6 +1067,11 @@ impl DockView {
                     .child(media_button("dock-media-next", Glyph::SkipForward, "Next", media::Cmd::Next))
                     .into_any_element(),
             );
+            // the song keeps to itself
+            out.push(div().w_px().h(rems(slot * 0.6)).mx_0p5().bg(c.border).into_any_element());
+        }
+        if self.feed.tray {
+            out.push(self.panel_button(status_button("dock-tray-icons", Glyph::ChevronUp, "Tray icons", slot), Flyout::Tray, cx).into_any_element());
         }
         if let Some((temp, code)) = self.feed.weather {
             let button = Button::new("dock-weather")
@@ -1142,6 +1184,9 @@ impl Render for DockView {
             let _ = view.update(cx, |v, _| {
                 v.fit(window);
                 v.place_thumbs(window);
+                if !v.shown && v.slide >= 1.0 {
+                    show_window(v.hwnd, false);
+                }
             });
         });
         let theme = cx.theme();
@@ -1158,6 +1203,7 @@ impl Render for DockView {
         let (slot, ..) = metrics(self.feed.size);
         let bar = self.bar.clone();
         self.ease_scales(window);
+        let drop = self.ease_slide(window);
         let items: Vec<_> = self.items.iter().map(|i| self.item(i, c, cx)).collect();
         let status = self.status(c, slot, cx);
         let bell = self.bell(c, slot, cx);
@@ -1202,7 +1248,7 @@ impl Render for DockView {
             .child(Icon::new(Glyph::LayoutGrid).size(rems(slot * 0.5)).text_color(c.primary));
         let start = if self.feed.start { self.panel_button(start, Flyout::Start, cx) } else { start.on_click(|_, _, _| taskbar::press_win(None)) };
         let separator = || div().w_px().h(rems(slot * 0.6)).bg(c.border);
-        let root = div().size_full().relative().flex().flex_col().justify_end().items_center().pb_1();
+        let root = div().size_full().relative().top(px(drop)).flex().flex_col().justify_end().items_center().pb_1();
         root.track_focus(&self.panels.focus)
             .on_key_down(keys)
             .on_mouse_down(MouseButton::Left, outside)
@@ -1235,11 +1281,10 @@ impl Render for DockView {
                     .child(
                         Button::new("dock-show-desktop")
                             .ghost()
-                            .w_2()
                             .h(rems(slot))
                             .tooltip("Show desktop")
                             .tooltip_placement(Placement::Top)
-                            .child(div().w_px().h(rems(slot * 0.5)).bg(c.border))
+                            .child(Icon::new(Glyph::Monitor).size_4())
                             .on_click(|_, _, _| taskbar::press_win(Some(b'D'))),
                     ),
             )
@@ -1250,8 +1295,13 @@ fn handle(h: isize) -> windows::Win32::Foundation::HWND {
     windows::Win32::Foundation::HWND(h as *mut std::ffi::c_void)
 }
 
+fn show_window(h: isize, show: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
+    let _ = unsafe { ShowWindow(handle(h), if show { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+}
+
 /// Windows owns the region once it is set.
-fn set_region(h: isize, rects: &[[i32; 4]]) {
+pub(crate) fn set_region(h: isize, rects: &[[i32; 4]]) {
     use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn};
     // SAFETY: every region is made here; the parts are deleted here, and `all` is Windows' after the last call.
     unsafe {

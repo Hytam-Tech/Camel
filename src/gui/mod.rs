@@ -346,6 +346,8 @@ pub enum ViewportCommand {
     InnerSize(Vec2),
     OuterPosition(Pos2),
     Visible(bool),
+    /// The part of the window that is drawn and takes the pointer.
+    Region(Rect),
     Focus,
     Close,
     WindowLevel(WindowLevel),
@@ -376,6 +378,8 @@ struct CtxInner {
     cursor: Cell<CursorIcon>,
     tooltip: RefCell<Option<(Pos2, String)>>,
     cmds: RefCell<Vec<ViewportCommand>>,
+    /// The last `ViewportCommand::Region`, which tooltips stay inside.
+    region: Cell<Option<Rect>>,
     textures: RefCell<Vec<TextureHandle>>,
     /// The topmost widget under the pointer last frame, so a small button in a big row wins the click.
     hot: Cell<Option<Id>>,
@@ -398,6 +402,7 @@ impl Context {
             cursor: Cell::new(CursorIcon::Default),
             tooltip: RefCell::new(None),
             cmds: RefCell::new(Vec::new()),
+            region: Cell::new(None),
             textures: RefCell::new(Vec::new()),
             hot: Cell::new(None),
             edits: RefCell::new(HashMap::new()),

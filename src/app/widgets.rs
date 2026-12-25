@@ -93,6 +93,11 @@ pub(crate) fn accent(a: &media::Art) -> Color32 {
     Color32::from_rgb((r as f32 * k).min(255.0) as u8, (g as f32 * k).min(255.0) as u8, (b as f32 * k).min(255.0) as u8)
 }
 
+/// The colour of the lyric being sung: the cover's accent, pale enough for small text on black.
+pub(crate) fn lyric_tint(accent: Color32) -> Color32 {
+    accent.lerp_to_gamma(Color32::WHITE, 0.45)
+}
+
 /// Drops invisible characters, such as those after an emoji: no font draws them, so they show as boxes.
 pub(crate) fn clean_text(s: &str) -> String {
     s.chars()

@@ -108,6 +108,9 @@ pub(crate) fn group_of(t: Tab) -> Option<usize> {
     GROUPS.iter().position(|(_, pages)| pages.contains(&t))
 }
 
+/// How long the content of the mode before stays while it fades.
+const FADE_OUT: Duration = Duration::from_millis(120);
+
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Compact,
@@ -204,9 +207,13 @@ pub(crate) struct Notch {
     shape: Rect,
     trim_at: Instant,
     mode: Mode,
-    /// The mode before the last change, and the open panel's size: it fades out over the shrinking shape.
+    /// The mode before the last change and its size: its content fades out over the changing shape.
     prev_mode: Mode,
-    open_size: Vec2,
+    prev_size: Vec2,
+    /// The current mode's size.
+    size: Vec2,
+    /// The part of the window that is drawn.
+    region: Vec2,
     mode_at: Instant,
     last_hover: Instant,
     pinned: bool,
@@ -348,7 +355,9 @@ impl Notch {
             trim_at: Instant::now() - Duration::from_secs(28),
             mode: Mode::Compact,
             prev_mode: Mode::Compact,
-            open_size: vec2(OPEN_W, OPEN_H),
+            prev_size: vec2(PILL_W, PILL_H),
+            size: vec2(PILL_W, PILL_H),
+            region: Vec2::ZERO,
             mode_at: Instant::now(),
             last_hover: Instant::now() - Duration::from_secs(10),
             pinned: false,
@@ -635,7 +644,7 @@ impl Notch {
         self.spot.open = false;
     }
 
-    fn sync_art(&mut self, ctx: &egui::Context, art: &Option<Arc<media::Art>>) {
+    fn sync_art(&mut self, ctx: &egui::Context, art: &Option<Arc<media::Art>>, since: Option<Instant>) {
         match (art, &self.art_tex) {
             (Some(a), Some((cur, ..))) if Arc::ptr_eq(a, cur) => {}
             (Some(a), _) => {
@@ -643,6 +652,8 @@ impl Notch {
                 let tex = ctx.load_texture("art", img, egui::TextureOptions::LINEAR);
                 self.art_tex = Some((a.clone(), tex, accent(a)));
             }
+            // a new track's cover comes a moment after its title: the old one stays instead of a blank
+            (None, _) if since.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) => {}
             (None, _) => self.art_tex = None,
         }
     }
@@ -1120,7 +1131,8 @@ impl Notch {
         }
     }
 
-    /// The window is only resized when a transition starts or ends: doing it every frame tears. Returns the target size and whether it moves.
+    /// The window keeps its size and only its drawn region follows the shape: a resize shows a frame of the old picture in the wrong place.
+    /// Returns the target size and whether it moves.
     fn fit_window(&mut self, ctx: &egui::Context, mode: Mode, dt: f32) -> (Vec2, bool) {
         let target = match mode {
             Mode::Spot => vec2(SPOT_W, 52.0 + if self.spot.hits.is_empty() { 0.0 } else { 8.0 + 40.0 * self.spot.hits.len() as f32 }),
@@ -1166,17 +1178,25 @@ impl Notch {
         let ppp = ctx.pixels_per_point();
         let snap = |v: f32| (v * ppp).ceil() / ppp;
         let want = vec2(snap(target.x + 2.0 * EAR), snap(win_h));
-        let win = if shape_moving { self.win.max(want) } else { want };
+        // never smaller again, should a screen ever outgrow `WINDOW`
+        let win = vec2(snap(WINDOW.x), snap(WINDOW.y)).max(want).max(self.win);
         // Spotlight floats at 22% of the screen height; everything else hangs from the top edge
         let monitor = ctx.input(|i| i.viewport().monitor_size);
         let top = if mode == Mode::Spot { monitor.map_or(0.0, |m| (m.y * 0.22).round()) } else { 0.0 };
-        if win != self.win || top != self.last_top {
+        let resized = win != self.win;
+        if resized || top != self.last_top {
             self.win = win;
             self.last_top = top;
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(win));
             if let Some(mon) = monitor {
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos2(((mon.x - win.x) / 2.0).round(), top)));
             }
+        }
+        // both ends of the way while it moves, so the region changes twice a transition and not every frame
+        let region = if shape_moving { self.region.max(want) } else { want };
+        if resized || region != self.region {
+            self.region = region;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Region(Rect::from_min_size(pos2((win.x - region.x) / 2.0, 0.0), region)));
         }
         (target, shape_moving)
     }
@@ -1305,10 +1325,10 @@ impl crate::gui::window::App for Notch {
         let dt = now.duration_since(self.last_frame).as_secs_f32();
         self.last_frame = now;
         let m = self.media.state();
-        self.sync_art(&ctx, &m.art);
+        self.sync_art(&ctx, &m.art, m.since);
         self.sync_logo(&ctx, &m.logo);
         self.note_player(&m.source);
-        if self.toast.as_ref().is_some_and(|t| t.until < now) {
+        if self.toast.as_ref().is_some_and(|t| t.until + FADE_OUT < now) {
             self.toast = None;
         }
 
@@ -1354,13 +1374,14 @@ impl crate::gui::window::App for Notch {
             Mode::Spot
         } else if want_open {
             Mode::Open
-        } else if self.toast.is_some() {
+        } else if self.toast.as_ref().is_some_and(|t| t.until >= now) {
             Mode::Toast
         } else {
             Mode::Compact
         };
         if mode != self.mode {
             self.prev_mode = self.mode;
+            self.prev_size = self.size;
             self.mode = mode;
             if self.prev_mode == Mode::Open {
                 self.reset_clipboard_page();
@@ -1379,9 +1400,7 @@ impl crate::gui::window::App for Notch {
         }
 
         let (target, shape_moving) = self.fit_window(&ctx, mode, dt);
-        if mode == Mode::Open {
-            self.open_size = target;
-        }
+        self.size = target;
 
         self.sync_tab();
         let fading = self.tab_at.elapsed() < Duration::from_millis(200);
@@ -1402,7 +1421,8 @@ impl crate::gui::window::App for Notch {
             ctx.request_repaint_after(Duration::from_millis(wake));
         }
 
-        if mode == Mode::Compact && !moving && self.trim_at.elapsed() > Duration::from_secs(30) {
+        // not while music animates the pill: the pages come back one fault at a time, as a stutter
+        if mode == Mode::Compact && !moving && !m.playing && self.trim_at.elapsed() > Duration::from_secs(30) {
             self.trim_at = now;
             monitor::trim_memory();
         }
@@ -1423,12 +1443,17 @@ impl crate::gui::window::App for Notch {
             }
             ui.set_clip_rect(body.intersect(ui.clip_rect()));
 
-            // its content fades out while the shape shrinks, or a big empty black box is left for a moment
-            if self.prev_mode == Mode::Open && !matches!(mode, Mode::Open | Mode::Spot) {
-                let out = 1.0 - (self.mode_at.elapsed().as_secs_f32() / 0.12).clamp(0.0, 1.0);
+            // the old content fades out while the shape changes, or an empty black box shows for a moment
+            if self.prev_mode != mode && mode != Mode::Spot {
+                let out = 1.0 - (self.mode_at.elapsed().as_secs_f32() / FADE_OUT.as_secs_f32()).clamp(0.0, 1.0);
                 if out > 0.0 {
-                    let open = Rect::from_min_size(pos2((win_rect.center().x - self.open_size.x / 2.0).round(), win_rect.top()), self.open_size);
-                    self.draw_open(ui, open, &m, out);
+                    let old = Rect::from_min_size(pos2((win_rect.center().x - self.prev_size.x / 2.0).round(), win_rect.top()), self.prev_size);
+                    match self.prev_mode {
+                        Mode::Compact => self.draw_compact(ui, old, &m, out),
+                        Mode::Toast => self.draw_toast(ui, old, out),
+                        Mode::Open => self.draw_open(ui, old, &m, out),
+                        Mode::Spot => {}
+                    }
                 }
             }
             let a = self.mode_alpha();

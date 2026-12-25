@@ -40,10 +40,14 @@ impl Notch {
         if has_lyrics {
             let button = Rect::from_center_size(pos2(x1 - 11.0, o.y + TOP + 9.0), Vec2::splat(22.0));
             let resp = hit(ui, "lyrics-toggle", button).on_hover_text(if self.lyrics_view { "Show the player" } else { "Show lyrics" });
+            let tint = crate::widgets::lyric_tint(accent);
+            if self.lyrics_view {
+                p.circle_filled(button.center(), 11.0, fade(tint, 0.2 * a));
+            }
             if resp.hovered() {
                 p.circle_filled(button.center(), 11.0, fade(fill(26), a));
             }
-            ui::icon_lyrics(&p, button.center(), fade(if self.lyrics_view { accent } else { Color32::WHITE }, a));
+            ui::icon_lyrics(&p, button.center(), fade(if self.lyrics_view { tint } else { Color32::WHITE }, a));
             if resp.clicked() {
                 self.lyrics_view = !self.lyrics_view;
             }
@@ -101,7 +105,9 @@ impl Notch {
         let pos = video - m.intro;
         const LINE_H: f32 = 24.0;
         let p = ui.painter().clone();
-        let center = o.y + TOP + 44.0;
+        // above the middle: one sung line stays in sight and two show what comes next
+        let center = o.y + TOP + 32.0;
+        let tint = crate::widgets::lyric_tint(self.accent());
         let region = Rect::from_x_y_ranges(x0 - 4.0..=x1 + 4.0, o.y + TOP - 4.0..=o.y + TOP + 92.0);
         let clip = p.with_clip_rect(region);
 
@@ -154,12 +160,16 @@ impl Notch {
             if resp.clicked() {
                 self.media.send(media::Cmd::Seek(*start + m.intro));
             }
-            let shade = if resp.hovered() { 255 } else { (150.0 + 105.0 * near) as u8 };
-            let alpha = (1.0 - 0.45 * d.abs()).clamp(0.0, 1.0) * a;
-            let color = fade(Color32::from_gray(shade), alpha);
-            let galley = crate::widgets::wrap_centered(&p, text, bold(SIZE), color, width);
-            let x = if galley.line_count() > 1 { x0 + width / 2.0 - galley.rect.center().x } else { x0 };
-            clip.galley(pos2(x, y - galley.size().y / 2.0), galley, color);
+            // the sung line is coloured; the others are white, the past ones fainter than the coming ones
+            let rest = if d < 0.0 { 0.28 } else { (0.66 - 0.16 * d).max(0.25) };
+            let mut alpha = rest + (1.0 - rest) * near;
+            if resp.hovered() {
+                p.rect_filled(hover_rect, 6.0, fade(fill(16), a));
+                alpha = alpha.max(0.9);
+            }
+            let color = fade(Color32::WHITE.lerp_to_gamma(tint, near), alpha * a);
+            let galley = p.layout(text, bold(SIZE), color, width);
+            clip.galley(pos2(x0, y - galley.size().y / 2.0), galley, color);
         }
 
         if dur <= 0.0 {
@@ -168,6 +178,6 @@ impl Notch {
         let bar = Rect::from_x_y_ranges(x0..=x1 + 26.0, o.y + TOP + 95.0..=o.y + TOP + 97.0);
         p.rect_filled(bar, 1.0, fade(fill(24), a));
         let done = (video / dur).clamp(0.0, 1.0) as f32;
-        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * done, bar.height())), 1.0, fade(Color32::from_gray(235), a));
+        p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * done, bar.height())), 1.0, fade(tint, a));
     }
 }

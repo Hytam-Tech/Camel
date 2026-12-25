@@ -10,7 +10,7 @@ use gpui_kit::component::progress::Progress;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Selectable as _};
-use gpui_kit::{Entity, FocusHandle, Subscription};
+use gpui_kit::{Animation, AnimationExt as _, Entity, FocusHandle, Subscription};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -478,6 +478,12 @@ impl DockView {
                 .shadow_lg()
                 .child(canvas(move |b, _, _| rect.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
                 .child(body)
+                // keyed by the panel, so switching panels fades the new one in too
+                .with_animation(
+                    ("dock-flyout-in", open as usize),
+                    Animation::new(Duration::from_millis(120)).with_easing(gpui_kit::ease_out_quint()),
+                    |panel, t| panel.opacity(t),
+                )
                 .into_any_element(),
         )
     }

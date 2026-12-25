@@ -29,6 +29,8 @@ pub(crate) const HEAT_TODAY_Y: f32 = HEAT_LEGEND_Y + 5.0 + GAP_L;
 pub(crate) const AGENTS_H: f32 = HEAT_TODAY_Y + 14.0;
 /// Transparent margin each side of the body, for the flared top corners.
 pub(crate) const EAR: f32 = 19.0;
+/// The notch's window from the start, big enough for every screen: it is cut to the shape instead of resized.
+pub(crate) const WINDOW: Vec2 = vec2(SPOT_W + 2.0 * EAR, 320.0);
 /// The closed notch in minimal mode; its window is taller, so it is easy to hover.
 pub(crate) const MINIMAL: Vec2 = vec2(96.0, 6.0);
 pub(crate) const MINIMAL_WIN_H: f32 = 14.0;
@@ -99,6 +101,15 @@ mod tests {
     use super::*;
     use crate::app::{GROUPS, MAIN_TABS};
     use crate::ui;
+
+    #[test]
+    fn no_screen_outgrows_the_window() {
+        let spot = 52.0 + 8.0 + 40.0 * 5.0;
+        for h in [clip_h(usize::MAX), AGENTS_H, STATS_H, MIXER_H, CONTROLS_H, SETTINGS_DOCK_H, spot] {
+            assert!(h <= WINDOW.y, "{h}");
+        }
+        assert!([OPEN_W, SPOT_W, LYRIC_MAX_W, TOAST.x].iter().all(|w| w + 2.0 * EAR <= WINDOW.x));
+    }
 
     #[test]
     fn content_columns_follow_the_golden_ratio() {

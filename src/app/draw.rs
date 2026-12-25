@@ -125,20 +125,32 @@ impl Notch {
     /// `lyric_w` and `lyric_h` tell the window how big the line is, 0 when there is none.
     fn draw_lyric_row(&self, p: &egui::Painter, rect: Rect, m: &media::State, a: f32) {
         let lyric = m.lyric_line(m.intro).filter(|_| self.settings.lyrics).map(str::to_owned);
-        let Some(line) = lyric.or_else(|| self.plugins.pill()) else {
+        // a lyric takes the cover's colour, a plugin's text stays white
+        let tint = if lyric.is_some() { crate::widgets::lyric_tint(self.accent()) } else { Color32::WHITE };
+        let line = lyric.or_else(|| self.plugins.pill()).map(|l| crate::widgets::clean_text(&l)).unwrap_or_default();
+        let (since_change, before) = {
+            let mut last = self.lyric_last.borrow_mut();
+            if last.0 != line {
+                *last = (line.clone(), last.0.clone(), Instant::now());
+            }
+            (last.2.elapsed(), last.1.clone())
+        };
+        // a short gap between two lines keeps the room, or the notch shuts and opens again
+        if line.is_empty() && (self.lyric_w.get() == 0.0 || since_change > Duration::from_millis(1200)) {
             self.lyric_w.set(0.0);
             self.lyric_h.set(0.0);
             return;
-        };
-        let line = crate::widgets::clean_text(&line);
-        // PLACEHOLDER: the colour is chosen when painted, so each line can fade by itself
-        let white = Color32::PLACEHOLDER;
+        }
         let room = LYRIC_MAX_W - LYRIC_PAD;
-        let galley = crate::widgets::wrap_centered(p, line.clone(), bold(12.5), white, room);
+        // a galley carries its colour, so a fade has to be laid out with it
+        let lay = |text: String, alpha: f32| crate::widgets::wrap_centered(p, text, bold(12.5), fade(tint, alpha), room);
+        let galley = lay(line.clone(), 1.0);
         // shrink only after 1.5 s and by a clear step, so alternating long and short lines do not make the notch breathe
         let need = (galley.size().x + LYRIC_PAD, galley.size().y + 8.0);
         let (hw, hh, since) = self.lyric_hold.get();
-        let hold = if need.0 > hw || need.1 > hh {
+        let hold = if line.is_empty() {
+            (hw, hh, since)
+        } else if need.0 > hw || need.1 > hh {
             (hw.max(need.0), hh.max(need.1), Instant::now())
         } else if since.elapsed() > Duration::from_millis(1500) && (hw - need.0 > 24.0 || hh - need.1 > 4.0) {
             (need.0, need.1, Instant::now())
@@ -149,23 +161,17 @@ impl Notch {
         self.lyric_w.set(hold.0);
         self.lyric_h.set(hold.1);
         // more than the taller line apart, so the old and the new one never touch
-        let (t, before) = {
-            let mut last = self.lyric_last.borrow_mut();
-            if last.0 != line {
-                *last = (line, last.0.clone(), Instant::now());
-            }
-            ((last.2.elapsed().as_secs_f32() / 0.4).clamp(0.0, 1.0), last.1.clone())
-        };
+        let t = (since_change.as_secs_f32() / 0.4).clamp(0.0, 1.0);
         let top = rect.top() + PILL_H - 2.0;
         let q = p.with_clip_rect(Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), rect.bottom())));
         let ease = t * t * (3.0 - 2.0 * t);
-        let old = (t < 1.0 && !before.is_empty()).then(|| crate::widgets::wrap_centered(p, before, bold(12.5), white, room));
+        let old = (t < 1.0 && !before.is_empty()).then(|| lay(before, (1.0 - ease) * a));
         let travel = old.as_ref().map_or(0.0, |o| o.size().y).max(galley.size().y) + 4.0;
         if t < 1.0 {
             p.ctx().request_repaint();
         }
         if let Some(old) = old {
-            q.galley(pos2(rect.center().x - old.rect.center().x, top - travel * ease), old, fade(Color32::WHITE, (1.0 - ease) * a));
+            q.galley(pos2(rect.center().x - old.rect.center().x, top - travel * ease), old, tint);
         }
         // fade in only as far as the notch has grown, or a long line is revealed bit by bit
         let grown = (self.shape.width() / rect.width()).min(self.shape.height() / rect.height());
@@ -174,7 +180,8 @@ impl Notch {
             p.ctx().request_repaint();
         }
         let fresh = (if t < 1.0 { ease } else { 1.0 }) * room_for_text;
-        q.galley(pos2(rect.center().x - galley.rect.center().x, top + travel * (1.0 - ease)), galley, fade(Color32::WHITE, fresh * a));
+        let galley = lay(line, fresh * a);
+        q.galley(pos2(rect.center().x - galley.rect.center().x, top + travel * (1.0 - ease)), galley, tint);
     }
 
     fn draw_version(&mut self, ui: &mut egui::Ui, right_center: egui::Pos2, a: f32) {
