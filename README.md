@@ -25,6 +25,12 @@
   <a href="#contributing">Contributing</a>
 </p>
 
+<p align="center">
+  <a href="assets/media/camel-demo.mp4"><img src="assets/media/camel-demo.gif" width="800" alt="Camel demo: the notch opens into now playing with lyrics, clipboard history and Spotlight, then the dock magnifies under the pointer."></a>
+  <br>
+  <sub><a href="assets/media/camel-demo.mp4">Watch with sound</a> (24 s). An animated recreation with sample content, not a screen recording.</sub>
+</p>
+
 Camel sits at the top center of your screen as a small black pill, hugging the edge with the flared corners of a real
 notch, like the MacBook notch and Dynamic Island. Hover it and it springs open into a compact control center: now playing
 with synced lyrics, per-app volume, clock, focus timer, file shelf, clipboard history, an app manager and a
@@ -583,6 +589,7 @@ notice stays.
 
 - Font: Open Sans, embedded in the exe, under the SIL Open Font License ([assets/OFL.txt](assets/OFL.txt)).
 - Lyrics: [lrclib.net](https://lrclib.net).
+- Demo video: music by Sascha Ende ([ende.app](https://ende.app/en), [CC BY 4.0](https://ende.app/en/standard-license)), sound effects by [Kenney](https://kenney.nl) (CC0).
 - The Rust crates Camel is built from keep their own licenses (MIT, Apache-2.0 and similar).
 - Logo, app icon and favicon live in `assets/brand/`. See [assets/brand/BRAND.md](assets/brand/BRAND.md) for colors, sizes
   and usage.
