@@ -77,6 +77,8 @@ const LEAVE_TICKS: u8 = 4;
 const MAX_PREVIEWS: usize = 4;
 /// Seconds an auto-hidden dock takes to slide in or out.
 const SLIDE: f32 = 0.18;
+/// Seconds the previews take to fade in or out.
+const FADE: f32 = 0.12;
 
 gpui_kit::assets::icon_assets!(
     DockIcons,
@@ -171,6 +173,22 @@ fn nearest(x: f32, spans: impl Iterator<Item = (f32, f32)>) -> Option<usize> {
     spans.map(away).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
 }
 
+/// A step towards `goal`, which it reaches instead of creeping up to it forever.
+fn glide(from: f32, goal: f32, k: f32) -> f32 {
+    let next = from + (goal - from) * k;
+    if (goal - next).abs() < 0.5 { goal } else { next }
+}
+
+/// Puts the live picture inside `b`, keeping the window's shape.
+fn show_thumb(thumb: &taskbar::Thumb, (sw, sh): (i32, i32), b: Bounds<Pixels>, scale: f32, alpha: f32) {
+    let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
+    let k = (bw / sw as f32).min(bh / sh as f32);
+    let (tw, th) = (sw as f32 * k, sh as f32 * k);
+    let (x, y) = (f32::from(b.origin.x) + (bw - tw) / 2.0, f32::from(b.origin.y) + (bh - th) / 2.0);
+    let phys = |v: f32| (v * scale).round() as i32;
+    thumb.show(windows::Win32::Foundation::RECT { left: phys(x), top: phys(y), right: phys(x + tw), bottom: phys(y + th) }, (alpha * 255.0).round() as u8);
+}
+
 /// Copied out of the theme, so building the bar does not hold the theme borrowed.
 #[derive(Clone, Copy)]
 struct Colors {
@@ -245,11 +263,10 @@ pub(crate) struct DockView {
     online: Option<bool>,
     wired: bool,
     online_rx: Option<std::sync::mpsc::Receiver<(Option<bool>, bool)>>,
-    /// Measured while painting, in window coordinates: the bar, each button, the preview panel, each preview.
+    /// Measured while painting, in window coordinates: the bar, each button, the preview panel.
     bar: Rc<Cell<Bounds<Pixels>>>,
     slots: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     panel: Rc<Cell<Bounds<Pixels>>>,
-    shots: Rc<RefCell<HashMap<isize, Bounds<Pixels>>>>,
     hovered: bool,
     /// The pointer and each button's resting centre, from the bar's centre, which stays put while the bar widens.
     pointer_x: Option<f32>,
@@ -261,8 +278,15 @@ pub(crate) struct DockView {
     /// The same for the preview: the pointer can leave it and still be on the dock.
     preview_away: u8,
     menu_open: OpenMenu,
+    /// The button whose windows are asked for; `None` while the panel fades out.
     preview: Option<String>,
-    thumbs: Vec<(isize, taskbar::Thumb, (i32, i32))>,
+    /// The button whose windows the panel shows, and their live pictures.
+    peeked: String,
+    thumbs: Vec<(isize, Rc<taskbar::Thumb>, (i32, i32))>,
+    /// How solid the panel is, its centre and width on the way to another button, and when they last moved.
+    peek: f32,
+    peek_at: Option<(f32, f32)>,
+    peek_moved: Instant,
     fitted: (f32, f32, i32, i32),
     /// The parts of the window that take the pointer, as left, top, right, bottom.
     clip: Vec<[i32; 4]>,
@@ -363,7 +387,6 @@ impl DockView {
             bar: Rc::new(Cell::new(Bounds::default())),
             slots: Rc::new(RefCell::new(HashMap::new())),
             panel: Rc::new(Cell::new(Bounds::default())),
-            shots: Rc::new(RefCell::new(HashMap::new())),
             hovered: false,
             pointer_x: None,
             rest: HashMap::new(),
@@ -374,7 +397,11 @@ impl DockView {
             preview_away: 0,
             menu_open: OpenMenu::default(),
             preview: None,
+            peeked: String::new(),
             thumbs: Vec::new(),
+            peek: 0.0,
+            peek_at: None,
+            peek_moved: Instant::now(),
             fitted: (0.0, 0.0, 0, 0),
             clip: Vec::new(),
             panels: Panels::new(cx.focus_handle()),
@@ -481,7 +508,7 @@ impl DockView {
         // on the clock or the status icons the preview has to go, though that is still the dock
         self.preview_away = if over_preview || self.menu_open.get() { 0 } else { self.preview_away.saturating_add(1) };
         if self.preview.is_some() && self.preview_away >= LEAVE_TICKS {
-            self.close_preview();
+            self.preview = None;
             changed = true;
         }
         if self.pointer_x.is_some() && pointer.is_some_and(|p| !self.over_apps(p.x)) {
@@ -551,9 +578,8 @@ impl DockView {
                 });
             }
         }
-        if let Some(key) = &self.preview
-            && !items.iter().any(|i| &i.key == key && !i.windows.is_empty())
-        {
+        // also while it fades out: without its button the panel is not drawn, and the pictures would stay
+        if !self.thumbs.is_empty() && !items.iter().any(|i| i.key == self.peeked && !i.windows.is_empty()) {
             self.close_preview();
         }
         // the running mark under an icon follows the window in front
@@ -588,10 +614,12 @@ impl DockView {
             show_window(self.hwnd, true);
             set_topmost(self.hwnd);
         } else {
-            self.close_preview();
             self.close_flyout();
             (self.pointer_x, self.hovered) = (None, false);
+            // sliding takes longer than the fade, so the previews leave on the way down
+            self.preview = None;
             if !slides {
+                self.close_preview();
                 self.scales.clear();
                 show_window(self.hwnd, false);
             }
@@ -621,44 +649,35 @@ impl DockView {
         let has_windows = self.items.iter().any(|i| i.key == key && !i.windows.is_empty());
         self.preview = has_windows.then(|| key.to_owned());
         self.preview_away = 0;
-        self.sync_thumbs();
+        if has_windows {
+            key.clone_into(&mut self.peeked);
+            // the panel travels to the next button, unless Windows asks for no movement
+            if crate::system::reduced_motion() {
+                self.peek_at = None;
+            }
+            self.sync_thumbs();
+        }
         cx.notify();
     }
 
+    /// At once: DWM draws the pictures over menus and panels.
     fn close_preview(&mut self) {
         self.preview = None;
         self.thumbs.clear();
+        (self.peek, self.peek_at) = (0.0, None);
     }
 
     fn sync_thumbs(&mut self) {
-        let want: Vec<isize> = self
-            .preview
-            .as_ref()
-            .and_then(|k| self.items.iter().find(|i| &i.key == k))
-            .map(|i| i.windows.iter().take(MAX_PREVIEWS).copied().collect())
-            .unwrap_or_default();
+        let want: Vec<isize> =
+            self.items.iter().find(|i| i.key == self.peeked).map(|i| i.windows.iter().take(MAX_PREVIEWS).copied().collect()).unwrap_or_default();
         self.thumbs.retain(|(w, ..)| want.contains(w));
         for w in want {
             if !self.thumbs.iter().any(|(t, ..)| *t == w)
                 && let Some(thumb) = taskbar::Thumb::new(self.hwnd, w)
             {
                 let size = thumb.source_size();
-                self.thumbs.push((w, thumb, size));
+                self.thumbs.push((w, Rc::new(thumb), size));
             }
-        }
-    }
-
-    fn place_thumbs(&self, window: &Window) {
-        let scale = window.scale_factor();
-        let shots = self.shots.borrow();
-        for (w, thumb, (sw, sh)) in &self.thumbs {
-            let Some(b) = shots.get(w) else { continue };
-            let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
-            let k = (bw / *sw as f32).min(bh / *sh as f32);
-            let (tw, th) = (*sw as f32 * k, *sh as f32 * k);
-            let (x, y) = (f32::from(b.origin.x) + (bw - tw) / 2.0, f32::from(b.origin.y) + (bh - th) / 2.0);
-            let phys = |v: f32| (v * scale).round() as i32;
-            thumb.show(windows::Win32::Foundation::RECT { left: phys(x), top: phys(y), right: phys(x + tw), bottom: phys(y + th) }, 255);
         }
     }
 
@@ -687,7 +706,7 @@ impl DockView {
         }
         // until the icons are back down
         let magnified = self.scales.values().any(|s| *s > 1.0);
-        let open = self.hovered || magnified || self.preview.is_some() || self.menu_open.get();
+        let open = self.hovered || magnified || !self.thumbs.is_empty() || self.menu_open.get();
         let mut clip = vec![if open {
             [0, phys((h - base_h - rem * 13.0).max(0.0)), phys(w), phys(h)]
         } else {
@@ -800,7 +819,7 @@ impl DockView {
 
     /// Not a tooltip: that waits, does not follow the magnified icon, and misses a button entered again.
     fn name_label(&self, window: &Window, c: Colors, cx: &Context<Self>) -> Option<AnyElement> {
-        if self.menu_open.get() || self.panels.open.is_some() || !self.thumbs.is_empty() {
+        if self.menu_open.get() || self.panels.open.is_some() || (self.preview.is_some() && !self.thumbs.is_empty()) {
             return None;
         }
         let bar = self.bar.get();
@@ -960,12 +979,23 @@ impl DockView {
         slot_el.into_any_element()
     }
 
-    fn preview_panel(&self, window: &Window, c: Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let key = self.preview.as_ref()?;
-        let anchor = *self.slots.borrow().get(key)?;
+    /// Fades in and out, and travels from one button to the next with the pictures inside it.
+    fn preview_panel(&mut self, window: &mut Window, c: Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.thumbs.is_empty() {
             return None;
         }
+        let now = Instant::now();
+        // the first frame after a rest must not jump the whole way
+        let step = now.duration_since(self.peek_moved).as_secs_f32().min(1.0 / 60.0);
+        self.peek_moved = now;
+        let goal = if self.preview.is_some() { 1.0 } else { 0.0 };
+        self.peek += (goal - self.peek).clamp(-step / FADE, step / FADE);
+        if self.preview.is_none() && self.peek <= 0.0 {
+            self.close_preview();
+            return None;
+        }
+        let key = self.peeked.clone();
+        let anchor = *self.slots.borrow().get(&key)?;
         let rem = f32::from(window.rem_size());
         let (shot_h, min_w, max_w) = (rem * 6.0, rem * 4.5, rem * 10.0);
         let widths: Vec<f32> = self.thumbs.iter().map(|(_, _, (w, h))| (shot_h * *w as f32 / *h as f32).clamp(min_w, max_w)).collect();
@@ -974,54 +1004,62 @@ impl DockView {
         let window_w = f32::from(window.viewport_size().width);
         // the resting place, so the live pictures do not chase the magnifying icon
         let bar = self.bar.get();
-        let center = match self.rest.get(key) {
+        let center = match self.rest.get(&key) {
             Some(rest) => f32::from(bar.origin.x) + f32::from(bar.size.width) / 2.0 + rest,
             None => f32::from(anchor.origin.x) + f32::from(anchor.size.width) / 2.0,
         };
-        let left = centred(center, panel_w, window_w, rem * 0.5);
+        let k = 1.0 - (-step / EASE).exp();
+        let (from_x, from_w) = self.peek_at.unwrap_or((center, panel_w));
+        let (at_x, at_w) = (glide(from_x, center, k), glide(from_w, panel_w, k));
+        self.peek_at = Some((at_x, at_w));
+        if self.peek != goal || (at_x, at_w) != (center, panel_w) {
+            window.request_animation_frame();
+        }
+        // on the way, the cards share what the panel has of its new width
+        let pictures: f32 = widths.iter().sum();
+        let share = ((at_w - (panel_w - pictures)) / pictures).max(0.0);
+        let (panel_w, left) = (at_w, centred(at_x, at_w, window_w, rem * 0.5));
+        let (alpha, scale) = (self.peek, window.scale_factor());
         let lift = gap * 2.0 + metrics(self.feed.size).0 * MAGNIFY * rem;
         let bottom = f32::from(window.viewport_size().height) - f32::from(self.bar.get().origin.y) + lift;
         let panel = self.panel.clone();
-        let name = self.items.iter().find(|i| &i.key == key).map(|i| self.name_of(i)).unwrap_or_default();
+        let name = self.items.iter().find(|i| i.key == key).map(|i| self.name_of(i)).unwrap_or_default();
         let view = cx.entity().downgrade();
-        let cards: Vec<AnyElement> = self
-            .thumbs
-            .iter()
-            .zip(widths)
-            .map(|((w, ..), width)| {
-                let hwnd = *w;
-                let title = self.titles.get(&hwnd).cloned().unwrap_or_default();
-                let shots = self.shots.clone();
-                let (view, key) = (view.clone(), key.clone());
-                v_flex()
-                    .id(SharedString::from(format!("dock-preview:{hwnd}")))
-                    .w(px(width + 2.0 * pad))
-                    .p(px(pad))
-                    .gap_1()
-                    .rounded(cx.theme().radius)
-                    .hover(move |s| s.bg(c.hover))
-                    .on_click(move |_, window, cx| move_window(&view, &key, hwnd, true, window, cx))
-                    .child(
-                        h_flex().gap_1().items_center().child(div().flex_1().min_w_0().text_xs().truncate().child(title)).child(
-                            Button::new(SharedString::from(format!("dock-preview-close:{hwnd}")))
-                                .ghost()
-                                .xsmall()
-                                .icon(Icon::new(Glyph::X))
-                                .tooltip("Close window")
-                                .on_click(move |_, _, _| taskbar::close(hwnd)),
-                        ),
-                    )
-                    // DWM draws the live picture here
-                    .child(
-                        div()
-                            .w(px(width))
-                            .h(px(shot_h))
-                            .relative()
-                            .child(canvas(move |b, _, _| shots.borrow_mut().insert(hwnd, b), |_, _, _, _| {}).absolute().top_0().left_0().size_full()),
-                    )
-                    .into_any_element()
-            })
-            .collect();
+        let cards: Vec<AnyElement> =
+            self.thumbs
+                .iter()
+                .zip(widths)
+                .map(|((w, thumb, source), width)| {
+                    let (hwnd, thumb, source, width) = (*w, thumb.clone(), *source, width * share);
+                    let title = self.titles.get(&hwnd).cloned().unwrap_or_default();
+                    let (view, key) = (view.clone(), key.clone());
+                    v_flex()
+                        .id(SharedString::from(format!("dock-preview:{hwnd}")))
+                        .w(px(width + 2.0 * pad))
+                        .p(px(pad))
+                        .gap_1()
+                        .rounded(cx.theme().radius)
+                        .hover(move |s| s.bg(c.hover))
+                        .on_click(move |_, window, cx| move_window(&view, &key, hwnd, true, window, cx))
+                        .child(
+                            h_flex().gap_1().items_center().child(div().flex_1().min_w_0().text_xs().truncate().child(title)).child(
+                                Button::new(SharedString::from(format!("dock-preview-close:{hwnd}")))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(Glyph::X))
+                                    .tooltip("Close window")
+                                    .on_click(move |_, _, _| taskbar::close(hwnd)),
+                            ),
+                        )
+                        // DWM draws the live picture here, placed in the same frame as the panel
+                        .child(
+                            div().w(px(width)).h(px(shot_h)).relative().child(
+                                canvas(|_, _, _| (), move |b, _, _, _| show_thumb(&thumb, source, b, scale, alpha)).absolute().top_0().left_0().size_full(),
+                            ),
+                        )
+                        .into_any_element()
+                })
+                .collect();
         Some(
             v_flex()
                 .id("dock-previews")
@@ -1037,6 +1075,7 @@ impl DockView {
                 .bg(c.surface)
                 .text_color(c.text)
                 .shadow_lg()
+                .opacity(alpha)
                 .child(canvas(move |b, _, _| panel.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
                 .child(div().w_full().px(px(pad)).text_xs().text_center().truncate().child(name))
                 .child(h_flex().gap(px(gap)).children(cards))
@@ -1183,7 +1222,6 @@ impl Render for DockView {
         window.on_next_frame(move |window, cx| {
             let _ = view.update(cx, |v, _| {
                 v.fit(window);
-                v.place_thumbs(window);
                 if !v.shown && v.slide >= 1.0 {
                     show_window(v.hwnd, false);
                 }
@@ -1400,6 +1438,19 @@ mod tests {
         assert!((magnify(0.0) - (1.0 + MAGNIFY)).abs() < 1e-6);
         assert!(magnify(1.0) > magnify(2.0) && magnify(1.0) == magnify(-1.0));
         assert!((magnify(MAGNIFY_REACH) - 1.0).abs() < 1e-6 && (magnify(9.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_preview_panel_travels_to_the_next_button_and_stops_there() {
+        let mut x = 100.0;
+        let mut steps = 0;
+        while x != 400.0 {
+            let next = glide(x, 400.0, 0.3);
+            assert!(next > x && next <= 400.0);
+            (x, steps) = (next, steps + 1);
+        }
+        assert!(steps > 5 && steps < 30, "{steps}");
+        assert_eq!(glide(400.0, 400.0, 0.3), 400.0);
     }
 
     #[test]

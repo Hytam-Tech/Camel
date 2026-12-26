@@ -297,6 +297,13 @@ pub struct InputState {
     pub(crate) screen: Rect,
 }
 
+impl InputState {
+    /// `time` for periodic animation. An `f32` of the whole uptime turns coarse: after a week it moves in 1/16 s steps.
+    pub(crate) fn clock(&self) -> f32 {
+        (self.time % 3600.0) as f32
+    }
+}
+
 impl Default for InputState {
     fn default() -> Self {
         Self {
@@ -339,6 +346,14 @@ impl InputState {
 pub enum WindowLevel {
     Normal,
     AlwaysOnTop,
+}
+
+#[cfg(test)]
+#[test]
+fn the_animation_clock_stays_fine_after_weeks() {
+    let at = |time| InputState { time, ..InputState::default() }.clock();
+    let month = 30.0 * 86_400.0 + 1234.0;
+    assert!((at(month + 1.0 / 60.0) - at(month) - 1.0 / 60.0).abs() < 0.001);
 }
 
 #[derive(Clone, Copy, Debug)]

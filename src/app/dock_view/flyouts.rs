@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::pages::clock::month_grid;
 use crate::app::{Tab, ToastIcon};
-use crate::{channels, radios, system, tray, weather, widgets, wifi};
+use crate::{channels, holidays, radios, system, tray, weather, widgets, wifi};
 use chrono::{Datelike as _, Local, Months, NaiveDate};
 use gpui_kit::component::badge::Badge;
 use gpui_kit::component::progress::Progress;
@@ -151,6 +151,9 @@ pub(super) struct Panels {
     /// The first of the month shown, and the weekday its rows start on (Monday = 0).
     month: NaiveDate,
     week_start: u32,
+    holidays: Arc<[holidays::Holiday]>,
+    /// The holiday under the pointer, marked in the list below the grid.
+    pointed: Option<u32>,
     mixer: Option<mixer::Mixer>,
     /// Name, and whether it is the default one.
     outputs: Vec<(String, bool)>,
@@ -176,6 +179,8 @@ impl Panels {
             unread: 0,
             month: Local::now().date_naive(),
             week_start: 0,
+            holidays: Arc::default(),
+            pointed: None,
             mixer: None,
             outputs: Vec::new(),
             sliders: Vec::new(),
@@ -266,7 +271,7 @@ impl DockView {
         window.focus(&p.focus, cx);
         match which {
             Flyout::Start => self.open_start(window, cx),
-            Flyout::Calendar => (p.month, p.week_start) = (Local::now().date_naive(), system::first_weekday()),
+            Flyout::Calendar => (p.month, p.week_start, p.holidays) = (Local::now().date_naive(), system::first_weekday(), holidays::list()),
             Flyout::Notices => {}
             Flyout::Sound => self.read_sound(window, cx),
             Flyout::Wifi => {
@@ -344,7 +349,13 @@ impl DockView {
             }
             Flyout::Tray => changed |= self.read_tray(window),
             Flyout::Start => self.keep_start_focused(window, cx),
-            Flyout::Calendar | Flyout::Notices | Flyout::System => {}
+            Flyout::Calendar => {
+                // they arrive from the background after the panel is up
+                let holidays = holidays::list();
+                changed |= holidays != self.panels.holidays;
+                self.panels.holidays = holidays;
+            }
+            Flyout::Notices | Flyout::System => {}
         }
         changed
     }
@@ -472,7 +483,8 @@ impl DockView {
                 .rounded(cx.theme().radius_lg)
                 .border_1()
                 .border_color(c.border)
-                .bg(c.surface)
+                // opaque: nothing blurs what is behind, and its text would show through
+                .bg(cx.theme().popover)
                 .text_color(c.text)
                 .text_sm()
                 .shadow_lg()
@@ -503,13 +515,17 @@ impl DockView {
         let cell = || div().flex_1().h(rems(2.0)).flex().items_center().justify_center();
         let letters = (0..7).map(|i| cell().text_xs().text_color(c.muted).child(["M", "T", "W", "T", "F", "S", "S"][((start + i) % 7) as usize]));
         let cells = month_cells(first, days, start);
+        let danger = cx.theme().danger;
+        let shown: Vec<_> = self.panels.holidays.iter().filter(|h| (h.date.year(), h.date.month()) == (month.year(), month.month())).collect();
         let weeks = cells.chunks(7).map(|week| {
             h_flex().children(week.iter().enumerate().map(|(column, day)| {
                 let Some(day) = day else { return cell() };
                 let is_today = this_month && *day == today.day();
                 let weekend = (start as usize + column) % 7 >= 5;
+                let holiday = shown.iter().any(|h| h.date.day() == *day);
                 cell().child(
                     div()
+                        .id(("dock-day", *day as usize))
                         .size(rems(1.75))
                         .flex()
                         .items_center()
@@ -517,9 +533,30 @@ impl DockView {
                         .rounded_full()
                         .when(weekend, |d| d.text_color(c.muted))
                         .when(is_today, |d| d.bg(c.primary).text_color(c.text))
+                        .when(holiday, |d| {
+                            let d = if is_today { d.bg(danger).text_color(c.surface) } else { d.text_color(danger) };
+                            // no tooltip: the window is cut to the panel, which would cut it off
+                            let day = *day;
+                            d.on_hover(cx.listener(move |v, over: &bool, _, cx| {
+                                v.panels.pointed = over.then_some(day);
+                                cx.notify();
+                            }))
+                        })
                         .child(day.to_string()),
                 )
             }))
+        });
+        let empty = if self.panels.holidays.is_empty() { "Holidays not downloaded yet" } else { "No holidays listed for this month" };
+        let named = shown.iter().map(|h| {
+            h_flex()
+                .gap_2()
+                .items_start()
+                .px_2()
+                .py_1()
+                .rounded(cx.theme().radius)
+                .when(self.panels.pointed == Some(h.date.day()), |d| d.bg(c.muted.opacity(0.15)))
+                .child(div().w_5().flex_none().text_color(danger).child(h.date.day().to_string()))
+                .child(div().flex_1().min_w_0().child(h.name.clone()))
         });
         v_flex()
             .child(div().text_2xl().child(self.clock.0.clone()))
@@ -541,6 +578,20 @@ impl DockView {
             )
             .child(h_flex().children(letters))
             .children(weeks)
+            .child(
+                v_flex()
+                    .id("dock-holidays")
+                    .mt_2()
+                    .pt_2()
+                    .gap_0p5()
+                    .max_h(rems(6.5))
+                    .overflow_y_scroll()
+                    .border_t_1()
+                    .border_color(c.border)
+                    .text_xs()
+                    .when(shown.is_empty(), |d| d.child(note(c, empty)))
+                    .children(named),
+            )
             .into_any_element()
     }
 

@@ -4,13 +4,26 @@ use crate::prelude::*;
 use std::path::PathBuf;
 
 impl Notch {
+    /// On a thread: the registry walk takes longer than a frame, right as the page comes in.
+    fn load_apps(&mut self) {
+        if let Some((apps, startups)) = self.apps_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            (self.apps, self.startups, self.apps_rx) = (Some(apps), Some(startups), None);
+        }
+        if self.apps_stale && self.apps_rx.is_none() {
+            self.apps_stale = false;
+            self.can_admin = apps::can_write_machine();
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.apps_rx = Some(rx);
+            std::thread::spawn(move || tx.send((apps::list(), apps::startup_list())));
+        }
+    }
+
     pub(crate) fn tab_apps(&mut self, ui: &mut egui::Ui, o: egui::Pos2, a: f32) {
         let p = ui.painter().clone();
-        if self.startups.is_none() {
-            self.can_admin = apps::can_write_machine();
-        }
-        let apps_all = self.apps.get_or_insert_with(apps::list);
-        let startups = self.startups.get_or_insert_with(apps::startup_list);
+        self.load_apps();
+        let reading = self.apps.is_none();
+        let apps_all = self.apps.as_deref().unwrap_or_default();
+        let startups = self.startups.as_deref().unwrap_or_default();
 
         for (i, (label, startup)) in [("Programs", false), ("Startup", true)].into_iter().enumerate() {
             let r = Rect::from_min_size(o + vec2(MARGIN + i as f32 * 72.0, TOP), vec2(64.0, 20.0));
@@ -97,7 +110,7 @@ impl Notch {
             self.apps_n = startups.len();
             self.apps_scroll = self.apps_scroll.min(startups.len().saturating_sub(visible));
             if startups.is_empty() {
-                p.text(o + vec2(OPEN_W / 2.0, 96.0), Align2::CENTER_CENTER, "No startup programs", font(12.0), fade(DIM, a));
+                p.text(o + vec2(OPEN_W / 2.0, 96.0), Align2::CENTER_CENTER, if reading { "Reading" } else { "No startup programs" }, font(12.0), fade(DIM, a));
             }
             for (slot, i) in (self.apps_scroll..startups.len()).take(visible).enumerate() {
                 let row = Rect::from_min_size(o + vec2(MARGIN, top + slot as f32 * ROW_PITCH), vec2(OPEN_W - 2.0 * MARGIN, ROW_H));
@@ -131,7 +144,13 @@ impl Notch {
                 p.text(
                     o + vec2(OPEN_W / 2.0, 96.0),
                     Align2::CENTER_CENTER,
-                    if q.is_empty() { "No programs found" } else { "No programs match" },
+                    if reading {
+                        "Reading"
+                    } else if q.is_empty() {
+                        "No programs found"
+                    } else {
+                        "No programs match"
+                    },
                     font(12.0),
                     fade(DIM, a),
                 );
@@ -224,7 +243,7 @@ impl Notch {
             && let Some(item) = self.startups.as_ref().and_then(|l| l.get(i)).cloned()
         {
             if apps::set_startup(&item, !item.enabled) {
-                self.startups = None;
+                self.apps_stale = true;
             } else {
                 let why = if item.machine_wide() { "Needs administrator rights" } else { "Windows did not accept the change" };
                 self.show_toast(ToastIcon::Apps, &format!("Could not change {}", shorten(&item.name, 18)), why.to_owned());

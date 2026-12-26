@@ -133,7 +133,7 @@ impl Notch {
             p.text(middle, Align2::CENTER_CENTER, "No Claude Code session in the last two hours.", font(12.0), fade(DIM, a));
             return;
         }
-        let time = ui.input(|i| i.time) as f32;
+        let time = ui.input(|i| i.clock());
         if sessions.iter().any(|s| s.status == Status::Working) {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
         }

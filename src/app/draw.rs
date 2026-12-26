@@ -44,7 +44,7 @@ impl Notch {
                 p.text(pos2(x, c.y + dy), Align2::LEFT_CENTER, text, font(9.5), fade(GRAY, a));
             }
         }
-        let time = ui.input(|i| i.time) as f32;
+        let time = ui.input(|i| i.clock());
         ui::equalizer(&p, pos2(c.x + half - 23.0, c.y), 4, m.playing, time, fade(self.accent(), a), 15.0);
         // a working session breathes, one that waits for you stays orange
         if self.settings.agents
@@ -251,7 +251,7 @@ impl Notch {
     pub(crate) fn draw_open(&mut self, ui: &mut egui::Ui, rect: Rect, m: &media::State, a: f32) {
         let p = ui.painter().clone();
         let o = rect.min;
-        let time = ui.input(|i| i.time) as f32;
+        let time = ui.input(|i| i.clock());
 
         let names: Vec<_> = MAIN_TABS.iter().map(|t| p.layout_no_wrap(tab_name(*t).to_owned(), bold(11.0), Color32::WHITE)).collect();
         let speed = if self.reduce_motion { 0.0 } else { 0.18 };

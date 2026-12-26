@@ -273,9 +273,14 @@ fn logo_of(cache: &mut Logo, id: &str) -> Option<Arc<Art>> {
 /// The platform logo found for a track, and when it was last looked for.
 #[derive(Default)]
 struct Site {
+    player: String,
     track: String,
     art: Option<Arc<Art>>,
     at: Option<Instant>,
+    /// The logo last shown, the one of the track before, and since when this track plays.
+    shown: Option<Arc<Art>>,
+    before: Option<Arc<Art>>,
+    since: Option<Instant>,
 }
 
 const LOOK_EVERY: Duration = Duration::from_secs(2);
@@ -294,15 +299,19 @@ fn logo_art(p: brand::Platform) -> Arc<Art> {
 /// tab (a background one, or the one built into an editor) but shows a video frame is on YouTube.
 fn site_logo(site: &mut Site, id: &str, title: &str, wide: bool) -> Option<Arc<Art>> {
     if site.track != title {
-        *site = Site { track: title.to_owned(), ..Site::default() };
+        let before = site.shown.take().filter(|_| site.player == id);
+        *site = Site { player: id.to_owned(), track: title.to_owned(), before, since: Some(Instant::now()), ..Site::default() };
     }
     if site.art.is_none() && is_browser(id) && site.at.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
         site.at = Some(Instant::now());
         let found = crate::taskbar::windows().into_iter().find_map(|w| brand::platform(&w.title, title));
         site.art = found.map(logo_art);
     }
-    // not kept: the window title still has the last word
-    site.art.clone().or_else(|| (wide && is_browser(id)).then(|| logo_art(brand::Platform::YouTube)))
+    // the window names a new track a moment late: the same player keeps its logo meanwhile
+    let before = || site.before.clone().filter(|_| site.since.is_some_and(|at| at.elapsed() < LOOK_EVERY + Duration::from_secs(1)));
+    // not kept in `art`: the window title still has the last word
+    site.shown = site.art.clone().or_else(before).or_else(|| (wide && is_browser(id)).then(|| logo_art(brand::Platform::YouTube)));
+    site.shown.clone()
 }
 
 /// Whether `path` is the program an id such as "Spotify.exe" names.
@@ -430,6 +439,15 @@ mod tests {
         s.at = now.checked_sub(Duration::from_secs(2));
         assert!(!between_tracks(&s), "the player is really gone");
         assert!(!between_tracks(&State { at: Some(now), ..State::default() }), "nothing to keep");
+    }
+
+    #[test]
+    fn a_new_track_keeps_the_logo_until_its_window_is_named() {
+        let mut site = Site::default();
+        let first = site_logo(&mut site, "chrome.exe", "camel-test-track-one", true);
+        assert!(first.is_some(), "a video frame in a browser");
+        assert!(site_logo(&mut site, "chrome.exe", "camel-test-track-two", false) == first);
+        assert!(site_logo(&mut site, "Spotify.exe", "camel-test-track-three", false).is_none(), "another player");
     }
 
     #[test]

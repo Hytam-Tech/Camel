@@ -13,8 +13,8 @@ use features::{
     actions, apps, channels, clipboard, color, currency, dock, focus, ics, notes, qr, reminders, secrets, settings, shell_icon, spotlight, start, worldtime,
 };
 use services::{
-    activity, agents, brand, downloads, genie, loopback, lyrics, media, mixer, monitor, ocr, paste, platform, plugins, radios, rates, router, system, taskbar,
-    tokens, tray, update, weather, wifi, winkey, youtube,
+    activity, agents, brand, downloads, genie, holidays, loopback, lyrics, media, mixer, monitor, ocr, paste, platform, plugins, radios, rates, router, system,
+    taskbar, tokens, tray, update, weather, wifi, winkey, youtube,
 };
 
 use app::Notch;

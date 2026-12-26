@@ -244,6 +244,11 @@ pub(crate) struct Notch {
     timer_edit: Option<(String, bool)>,
     apps: Option<Vec<apps::App>>,
     startups: Option<Vec<apps::Startup>>,
+    /// The two lists are read again; the old ones stay up until then.
+    apps_stale: bool,
+    apps_rx: Option<std::sync::mpsc::Receiver<(Vec<apps::App>, Vec<apps::Startup>)>>,
+    /// Set while the task scheduler is asked or told: whether autostart is on, and whether a change failed.
+    autostart_rx: Option<std::sync::mpsc::Receiver<(bool, bool)>>,
     apps_startup: bool,
     can_admin: bool,
     apps_query: String,
@@ -382,6 +387,9 @@ impl Notch {
             timer_edit: None,
             apps: None,
             startups: None,
+            apps_stale: true,
+            apps_rx: None,
+            autostart_rx: None,
             apps_startup: false,
             can_admin: false,
             apps_query: String::new(),
@@ -671,9 +679,20 @@ impl Notch {
 
     fn apply_settings(&mut self, ctx: &egui::Context, before: &Settings) {
         ui::set_accent(self.settings.accent);
-        if self.settings.autostart != before.autostart && !settings::set_autostart(self.settings.autostart) {
-            self.settings.autostart = before.autostart;
-            self.show_toast(ToastIcon::Apps, "Could not change autostart", "Run Camel as administrator".to_owned());
+        if self.settings.autostart != before.autostart {
+            if self.autostart_rx.is_some() {
+                // one at a time: two changes could finish in the wrong order
+                self.settings.autostart = before.autostart;
+            } else {
+                let on = self.settings.autostart;
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.autostart_rx = Some(rx);
+                // a failed change leaves the opposite of what was asked, so `on == ok` is what is set now
+                std::thread::spawn(move || {
+                    let ok = settings::set_autostart(on);
+                    tx.send((on == ok, !ok))
+                });
+            }
         }
         if self.settings.route_to != before.route_to {
             self.router = None; // stops the old one before the new one opens its output
@@ -921,7 +940,7 @@ impl Notch {
         self.leftovers = Some(found).filter(|f| !f.is_empty());
         self.leftover_name = app.name.clone();
         self.save_record();
-        self.apps = None;
+        self.apps_stale = true;
         self.show_toast(ToastIcon::Apps, &format!("{} removed", shorten(&app.name, 22)), body);
     }
 
@@ -1271,9 +1290,12 @@ impl Notch {
         if self.tab != Tab::Clipboard {
             self.clip_opened = None;
         }
-        (self.apps, self.startups, self.apps_scroll, self.timer_edit) = (None, None, 0, None);
-        if self.tab == Tab::Settings {
-            self.settings.autostart = settings::autostart_enabled();
+        (self.apps_stale, self.apps_scroll, self.timer_edit) = (true, 0, None);
+        if self.tab == Tab::Settings && self.autostart_rx.is_none() {
+            // on a thread: asking the task scheduler takes longer than a frame of the page change
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.autostart_rx = Some(rx);
+            std::thread::spawn(move || tx.send((settings::autostart_enabled(), false)));
         }
         if self.tab != Tab::Controls {
             self.radios.unwatch();
@@ -1300,6 +1322,13 @@ impl crate::gui::window::App for Notch {
     fn logic(&mut self, ctx: &egui::Context) {
         ctx.request_repaint_after(Duration::from_millis(250));
         self.last_app = paste::Target::in_front().or(self.last_app);
+        if let Some((on, failed)) = self.autostart_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            (self.settings.autostart, self.autostart_rx) = (on, None);
+            if failed {
+                self.settings.save();
+                self.show_toast(ToastIcon::Apps, "Could not change autostart", "Run Camel as administrator".to_owned());
+            }
+        }
         self.poll_window(ctx);
         self.poll_hotkey(ctx);
         self.poll_tray(ctx);

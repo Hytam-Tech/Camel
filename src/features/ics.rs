@@ -6,6 +6,7 @@ use std::collections::HashSet;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub summary: String,
+    pub description: String,
     /// Unix seconds.
     pub start: i64,
     pub end: i64,
@@ -61,6 +62,7 @@ fn parse_time(value: &str, params: &str) -> Option<(NaiveDateTime, bool)> {
 #[derive(Default)]
 struct Raw {
     summary: String,
+    description: String,
     start: Option<(NaiveDateTime, bool)>,
     end: Option<(NaiveDateTime, bool)>,
     duration: Option<Duration>,
@@ -187,7 +189,7 @@ fn expand(raw: &Raw, from: i64, to: i64, out: &mut Vec<Event>) {
     for s in starts.into_iter().filter(|s| !raw.exdates.contains(s)) {
         let (Some(a), Some(b)) = (local_to_ts(s), local_to_ts(s + length)) else { continue };
         if a < to && b.max(a + 1) > from {
-            out.push(Event { summary: raw.summary.clone(), start: a, end: b, all_day });
+            out.push(Event { summary: raw.summary.clone(), description: raw.description.clone(), start: a, end: b, all_day });
         }
     }
 }
@@ -206,6 +208,7 @@ pub fn events(text: &str, from: i64, to: i64) -> Vec<Event> {
         } else if let (Some(raw), Some((name, params, value))) = (current.as_mut(), split_line(&line)) {
             match name.as_str() {
                 "SUMMARY" => raw.summary = unescape(&value),
+                "DESCRIPTION" => raw.description = unescape(&value),
                 "DTSTART" => raw.start = parse_time(&value, &params),
                 "DTEND" => raw.end = parse_time(&value, &params),
                 "DURATION" => raw.duration = parse_duration(&value),
@@ -240,7 +243,16 @@ mod tests {
     fn a_plain_event_with_folded_and_escaped_text() {
         let text = cal("BEGIN:VEVENT\r\nSUMMARY:Lunch\\, with\r\n  Sam\r\nDTSTART:20261124T120000\r\nDTEND:20261124T130000\r\nEND:VEVENT\r\n");
         let e = events(&text, ts(2026, 11, 24, 0, 0), ts(2026, 11, 25, 0, 0));
-        assert_eq!(e, [Event { summary: "Lunch, with Sam".into(), start: ts(2026, 11, 24, 12, 0), end: ts(2026, 11, 24, 13, 0), all_day: false }]);
+        assert_eq!(
+            e,
+            [Event {
+                summary: "Lunch, with Sam".into(),
+                description: String::new(),
+                start: ts(2026, 11, 24, 12, 0),
+                end: ts(2026, 11, 24, 13, 0),
+                all_day: false
+            }]
+        );
         assert!(events(&text, ts(2026, 11, 25, 0, 0), ts(2026, 11, 26, 0, 0)).is_empty(), "outside the window");
     }
 

@@ -357,6 +357,24 @@ fn lineage(tree: &HashMap<u32, (u32, String)>, mut pid: u32) -> Vec<u32> {
     out
 }
 
+/// The window of the app a process runs in, out of `windows` as (owner, handle).
+fn host_window(tree: &HashMap<u32, (u32, String)>, pid: u32, windows: &[(u32, isize)]) -> Option<isize> {
+    let chain = lineage(tree, pid);
+    let owned = chain.iter().find_map(|p| windows.iter().find(|(owner, _)| owner == p));
+    // Orca starts its terminals from a windowless copy of itself, so the window belongs to a process of the
+    // same name outside the chain. Shells and Claude are left out: another one's window says nothing.
+    let namesake = || {
+        let name = |p: &u32| tree.get(p).map(|(_, name)| name.as_str());
+        let apps = chain
+            .iter()
+            .rev()
+            .filter_map(name)
+            .filter(|n| !["claude.exe", "node.exe", "pwsh.exe", "powershell.exe", "cmd.exe", "bash.exe", "conhost.exe"].contains(n));
+        apps.into_iter().find_map(|app| windows.iter().find(|(owner, _)| name(owner) == Some(app)))
+    };
+    owned.or_else(namesake).map(|(_, h)| *h)
+}
+
 /// Brings forward the window of the app (terminal or editor) that a Claude Code process runs in.
 pub fn focus_host_of(pid: u32) -> bool {
     let tree = process_tree();
@@ -365,9 +383,9 @@ pub fn focus_host_of(pid: u32) -> bool {
         return false;
     }
     let windows: Vec<(u32, isize)> = windows().iter().filter(|w| w.visible).map(|w| (pid_of(hwnd(w.hwnd)), w.hwnd)).collect();
-    let found = lineage(&tree, pid).into_iter().find_map(|p| windows.iter().find(|(owner, _)| *owner == p));
-    if let Some((_, h)) = found {
-        focus(*h);
+    let found = host_window(&tree, pid, &windows);
+    if let Some(h) = found {
+        focus(h);
     }
     found.is_some()
 }
@@ -564,5 +582,20 @@ mod lineage_tests {
         let tree = [(4, (3, "claude.exe")), (3, (2, "pwsh.exe")), (2, (1, "code.exe")), (1, (0, "explorer.exe"))];
         let tree = tree.into_iter().map(|(p, (parent, name))| (p, (parent, name.to_owned()))).collect();
         assert_eq!(super::lineage(&tree, 4), [4, 3, 2]);
+    }
+
+    #[test]
+    fn an_app_that_hosts_its_terminals_without_a_window_is_found_by_name() {
+        let tree = [
+            (5, (4, "claude.exe")),
+            (4, (3, "pwsh.exe")),
+            (3, (2, "orca-terminal-host.exe")),
+            (2, (99, "orca.exe")),
+            (7, (1, "orca.exe")),
+            (8, (1, "claude.exe")),
+        ];
+        let tree = tree.into_iter().map(|(p, (parent, name))| (p, (parent, name.to_owned()))).collect();
+        assert_eq!(super::host_window(&tree, 5, &[(8, 80), (7, 70)]), Some(70));
+        assert_eq!(super::host_window(&tree, 5, &[(8, 80)]), None);
     }
 }

@@ -38,8 +38,8 @@ Spotlight-style launcher. It can also replace the Windows taskbar with a [dock](
 
 - **Small and quiet.** One executable of about 17 MB, written in Rust with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) and [GPUI Kit](https://gpui-kit.com) (DirectX
   backend). It trims its own memory when idle and hides while a fullscreen game or presentation is running.
-- **Private by default.** Clipboard history stays in memory. The only network requests are lyrics, update checks and
-  the weather. Each can be switched off. See [Privacy and security](#privacy-and-security).
+- **Private by default.** Clipboard history stays in memory. The only automatic network requests are lyrics, update checks,
+  the weather and the dock calendar's holiday list. See [Privacy and security](#privacy-and-security).
 - **Open source.** MIT licensed, with tests for the logic and for the layout rules.
 
 ## Install
@@ -235,7 +235,7 @@ Escape, a second click or a click elsewhere closes it.
 
 | Panel | Opened by | What it shows |
 |---|---|---|
-| Calendar | The clock | The time and a month to page through, with today marked. The clock format and the first day of the week follow Windows. |
+| Calendar | The clock | The time and a month to page through, with today marked. Indonesia's public holidays and joint holidays (cuti bersama) are red and named under the month; pointing at a day marks its name. The clock format and the first day of the week follow Windows. |
 | Notifications | The bell, with a count of new ones | Camel's own notices: downloads, updates, timers, reminders, Claude Code sessions, battery, network and audio alerts, plugins. The last 50, in memory only; **Clear all** empties it. Notices from Windows and other programs are not shown. Copied text and Caps Lock notices are left out. |
 | Sound | The volume | The master volume and mute, the outputs with the default one marked, and a volume and mute for each app that plays. |
 | Network | The network | Switches for Wi-Fi and Bluetooth, the battery of connected Bluetooth devices, and the Wi-Fi networks in range with their signal. It joins networks Windows has a saved profile for, and disconnects. |
@@ -387,17 +387,18 @@ two small files first. Turn **Plugins** off in Settings to stop them all. A scri
 
 ## Privacy and security
 
-**Network.** Camel makes four kinds of request:
+**Network.** Camel makes these requests:
 
 | Request | When | What it sends |
 |---|---|---|
 | lrclib.net | **Synced lyrics** is on and a track plays | The artist, track title and duration. |
 | www.youtube.com | **Synced lyrics** is on and a music video plays | The artist and title, to find the video, then its subtitles. No account or cookies. |
 | api.open-meteo.com | **Weather** is on | Your location rounded to about a kilometre (from Windows location, or geocoded from the city you typed, which sends that city name to geocoding-api.open-meteo.com). |
+| calendar.google.com | You open the dock's calendar and the saved holiday list is over a week old or missing | A request for Google's public calendar of holidays in Indonesia, saved to `%APPDATA%\Camel\holidays.ics` so it works offline. Nothing about you is sent. |
 | api.frankfurter.dev | You type a money question in Spotlight | A request for the latest exchange rates, kept for six hours. Nothing about you is sent. If it fails, the same request goes to allratestoday.com, which serves the same table. |
 | api.github.com and github.com | **Check for updates** is on, or you ask for an update | A request for the latest release of this repository, which reveals your IP address and nothing else of yours. |
 
-Lyrics, weather and update checks can each be switched off, and the exchange rates are only fetched when you type a money question, so with those three off and no money questions Camel makes no network requests. The web row in Spotlight only opens your browser when you pick it.
+Lyrics, weather and update checks can each be switched off, and the exchange rates are only fetched when you type a money question, so with those three off, no money questions and the dock calendar never opened, Camel makes no network requests. The web row in Spotlight only opens your browser when you pick it.
 
 **Local data.** Clipboard history lives in memory and disappears when Camel quits; the secrets it hides on screen are in
 that memory too. Turn **Clipboard history** off and
@@ -484,13 +485,6 @@ Signing needs the repository secret `UPDATE_SIGNING_KEY`: an Ed25519 private key
 test `the_compiled_in_key_matches_the_release_signing_key` fails if the two drift apart. Without the secret the workflow
 refuses to publish. A fork that ships its own releases needs its own key pair, its own `SIGNING_KEY` and its own `REPO`.
 
-### Fonts
-
-Camel uses the embedded Open Sans by default. If a `fonts` folder with `SF-Pro-Display-Regular.otf` and
-`SF-Pro-Display-Semibold.otf` sits next to the exe (or in the project root while developing), it uses those instead. SF Pro
-is Apple's font and is not included in this repository, so `fonts/` is git-ignored. Obtain it from Apple under its license
-if you want that look.
-
 ### Project layout
 
 ```
@@ -513,6 +507,7 @@ src/services/                what talks to Windows or the network
     system.rs  radios.rs     clock format, keyboard, network, audio output; Wi-Fi and Bluetooth
     weather.rs  update.rs    Open-Meteo weather, release check with a verified download
     rates.rs                 exchange rates from the European Central Bank
+    holidays.rs              Indonesia's public holidays for the dock calendar
     loopback.rs router.rs    per-app capture and the Mix to router
     paste.rs                 pasting a picked clipboard item into the app that was in front
     platform.rs              tray, hotkeys, fonts, window frame, elevation

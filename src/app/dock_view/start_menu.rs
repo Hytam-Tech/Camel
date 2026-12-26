@@ -87,6 +87,8 @@ pub(super) struct StartMenu {
     asked: HashSet<PathBuf>,
     icon_tx: std::sync::mpsc::Sender<(PathBuf, Option<Arc<RenderImage>>)>,
     icon_rx: std::sync::mpsc::Receiver<(PathBuf, Option<Arc<RenderImage>>)>,
+    /// Collects the icons of the results just typed for; a new search replaces it.
+    _icon_wait: Task<()>,
     /// A window for the ticker to bring forward.
     pub(super) raise: Option<isize>,
     /// How often to ask again while Windows keeps another window in front.
@@ -96,13 +98,15 @@ pub(super) struct StartMenu {
 impl StartMenu {
     pub(super) fn new(window: &mut Window, cx: &mut Context<DockView>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search apps, settings, files and the web"));
-        let typed = cx.subscribe(&input, |view: &mut DockView, input, event: &InputEvent, cx| {
+        let typed = cx.subscribe_in(&input, window, |view: &mut DockView, input, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
                 view.start.query = input.read(cx).value().to_string();
                 (view.start.armed, view.start.power, view.start.power_armed) = (None, false, None);
                 view.search_start();
                 view.start.chosen = (!view.start.hits.is_empty()).then_some(0);
                 view.start.results.scroll_to_item(0);
+                view.start.load_hit_icons(icon_side(window));
+                view.await_hit_icons(cx);
                 cx.notify();
             }
         });
@@ -128,6 +132,7 @@ impl StartMenu {
             asked: HashSet::new(),
             icon_tx,
             icon_rx,
+            _icon_wait: Task::ready(()),
             raise: None,
             tries: 0,
         }
@@ -152,6 +157,25 @@ impl StartMenu {
         });
     }
 
+    fn load_hit_icons(&mut self, side: u32) {
+        let files: Vec<PathBuf> = self.hits.iter().filter(|h| has_icon(h)).map(|h| h.path.clone()).collect();
+        self.load_icons(files, side);
+    }
+
+    /// Returns whether any arrived.
+    fn take_icons(&mut self) -> bool {
+        let mut any = false;
+        while let Ok((path, icon)) = self.icon_rx.try_recv() {
+            self.icons.insert(path, icon);
+            any = true;
+        }
+        any
+    }
+
+    fn awaits_icons(&self) -> bool {
+        self.hits.iter().any(|h| has_icon(h) && !self.icons.contains_key(&h.path))
+    }
+
     /// On one worker thread: the shell takes up to hundreds of ms for an icon.
     fn load_icons(&mut self, paths: impl IntoIterator<Item = PathBuf>, side: u32) {
         let new: Vec<PathBuf> = paths.into_iter().filter(|p| self.asked.insert(p.clone())).collect();
@@ -172,6 +196,11 @@ impl StartMenu {
 
 fn icon_side(window: &Window) -> u32 {
     (ICON * f32::from(window.rem_size()) * window.scale_factor()).round() as u32
+}
+
+/// Whether the shell has a picture for this result.
+fn has_icon(hit: &Hit) -> bool {
+    matches!(hit.kind, Kind::App | Kind::File)
 }
 
 fn hit_glyph(hit: &Hit) -> Glyph {
@@ -257,19 +286,33 @@ impl DockView {
             }
             changed = true;
         }
-        while let Ok((path, icon)) = self.start.icon_rx.try_recv() {
-            self.start.icons.insert(path, icon);
-            changed = true;
-        }
+        changed |= self.start.take_icons();
         if open && self.start.searching() {
             if news || searched_other || self.start.rates != crate::rates::version() {
                 self.search_start();
                 changed = true;
             }
-            let files: Vec<PathBuf> = self.start.hits.iter().filter(|h| matches!(h.kind, Kind::App | Kind::File)).map(|h| h.path.clone()).collect();
-            self.start.load_icons(files, icon_side(window));
+            self.start.load_hit_icons(icon_side(window));
         }
         changed && open
+    }
+
+    /// The ticker is too slow for this: the rows would stand without their icons for a moment.
+    fn await_hit_icons(&mut self, cx: &mut Context<Self>) {
+        self.start._icon_wait = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(8)).await;
+                let waiting = this.update(cx, |v, cx| {
+                    if v.start.take_icons() {
+                        cx.notify();
+                    }
+                    v.panels.open == Some(Flyout::Start) && v.start.awaits_icons()
+                });
+                if !matches!(waiting, Ok(true)) {
+                    break;
+                }
+            }
+        });
     }
 
     /// Typing works from the moment the menu shows, whatever was clicked in it.

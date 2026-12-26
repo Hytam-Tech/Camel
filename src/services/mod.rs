@@ -5,6 +5,7 @@ pub(crate) mod agents;
 pub(crate) mod brand;
 pub(crate) mod downloads;
 pub(crate) mod genie;
+pub(crate) mod holidays;
 pub(crate) mod loopback;
 pub(crate) mod lyrics;
 pub(crate) mod media;
